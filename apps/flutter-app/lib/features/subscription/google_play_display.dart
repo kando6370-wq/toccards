@@ -57,9 +57,7 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
           pageType: type,
           isLocalFallback: config['fallback'] == true,
           skus: [
-            for (final plan in (config['plans'] as List).whereType<Map>().take(
-              3,
-            ))
+            for (final plan in (config['plans'] as List).whereType<Map>())
               SubscriptionDisplaySku(
                 productId:
                     '${plan['product_id']}/${plan['base_plan_id']}/${plan['offer_id'] ?? ''}',
@@ -79,11 +77,13 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
           return [];
         }
         final catalog = await play.choicesForConfig(config);
-        return [
+        final products = [
           for (final choice in catalog.choices)
             if (requested.contains(choice.key))
               if (playStoreProduct(choice) case final product?) product,
         ];
+        // A published editor configuration can reference trial offers in addition to its three cards.
+        return config['display'] == null ? products.take(3).toList() : products;
       },
       loadEligibility: (_) async => TrialEligibility.unknown,
     );
