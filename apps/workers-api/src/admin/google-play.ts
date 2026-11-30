@@ -63,14 +63,24 @@ playAdmin.get("/orders/export",c=>orders(c,true));
 const notificationSource = `FROM google_play_inbox i LEFT JOIN google_play_purchase p
   ON p.scope=i.scope AND p.token_hash=i.token_hash`;
 const notificationSku = "COALESCE(i.redacted_payload #>> '{oneTimeProductNotification,sku}', i.redacted_payload #>> '{subscriptionNotification,subscriptionId}', p.product_id)";
-const notificationFields = `i.message_id,i.topic,i.kind,i.state,i.received_at,i.event_at,i.attempts,i.next_check_at,
-  i.last_error,i.order_id,left(p.chain_id,12) AS chain,p.owner_id,${notificationSku} AS sku,p.store_kind,p.checked_at,p.acknowledgement`;
+const notificationEventKind = `CASE WHEN i.kind='refund_review' THEN
+  CASE WHEN i.redacted_payload #>> '{pendingRefundReviewNotification,refundReason}' = '7' THEN 'refund_review:7'
+    ELSE 'refund_review:unverified' END ELSE i.kind END`;
+const notificationOriginalOrder = `(SELECT o.order_id FROM google_play_purchase linked
+  JOIN google_play_order o ON o.scope=linked.scope AND o.token_hash=linked.token_hash AND o.store_kind=linked.store_kind
+  JOIN google_play_order_event e ON e.scope=o.scope AND e.store_kind=o.store_kind AND e.order_id=o.order_id AND e.kind='charge'
+  WHERE linked.scope=p.scope AND linked.store_kind=p.store_kind AND linked.chain_id=p.chain_id
+  ORDER BY e.event_at,o.order_id LIMIT 1)`;
+const notificationFields = `i.message_id,i.topic,i.kind,${notificationEventKind} AS event_kind,i.state,i.received_at,i.event_at,i.attempts,i.next_check_at,
+  i.last_error,i.order_id,${notificationOriginalOrder} AS original_order_id,left(p.chain_id,12) AS chain,
+  p.owner_id,${notificationSku} AS sku,p.store_kind,p.checked_at,p.acknowledgement`;
 
 playAdmin.get("/notifications", async c => {
   const scope = scopeOf(c), filters = c.req.query(), db = c.env.DB;
   const clauses = ["i.scope=?"], args: unknown[] = [scope];
   for (const [key, column] of Object.entries({message_id:"i.message_id", family:"split_part(i.kind, ':', 1)",
-    state:"i.state", event_kind:"i.kind", chain:"left(p.chain_id,12)", uid:"p.owner_id", sku:notificationSku, store_kind:"CASE WHEN i.kind='test' THEN 'probe' ELSE COALESCE(p.store_kind,'unknown') END"})) {
+    state:"i.state", event_kind:filters.event_kind === "refund_review" ? "i.kind" : notificationEventKind, chain:"left(p.chain_id,12)", uid:"p.owner_id", sku:notificationSku,
+    original_order_id:notificationOriginalOrder, store_kind:"CASE WHEN i.kind='test' THEN 'probe' ELSE COALESCE(p.store_kind,'unknown') END"})) {
     if (filters[key]) { clauses.push(`${column}=?`); args.push(filters[key]); }
   }
   if (filters.kind) {
@@ -100,7 +110,7 @@ playAdmin.get("/notifications", async c => {
 playAdmin.get("/notifications/options", async c => {
   const scope = scopeOf(c), db = c.env.DB;
   const [kinds, skus] = await Promise.all([
-    db.prepare("SELECT DISTINCT kind FROM google_play_inbox WHERE scope=? ORDER BY kind").bind(scope).all<{kind:string}>(),
+    db.prepare(`SELECT DISTINCT ${notificationEventKind} AS kind FROM google_play_inbox i WHERE i.scope=? ORDER BY kind`).bind(scope).all<{kind:string}>(),
     db.prepare(`SELECT DISTINCT ${notificationSku} AS sku ${notificationSource} WHERE i.scope=? AND ${notificationSku} IS NOT NULL ORDER BY sku`)
       .bind(scope).all<{sku:string}>(),
   ]);
