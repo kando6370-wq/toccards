@@ -1828,7 +1828,10 @@ async function adminRequest<T>(path: string, init: AdminRequestInit = {}): Promi
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   dispatchSessionExpiredOnUnauthorized(response, init.token);
-  const payload = (await response.json()) as ApiResponse<T>;
+  const payload = (await response.json().catch((error: unknown) => {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new AdminApiError("REQUEST_FAILED", `后台响应格式异常（HTTP ${response.status}），请刷新后重试。`, response.status);
+  })) as ApiResponse<T>;
   if (!response.ok || !payload.success) {
     if (payload.success) throw new AdminApiError("REQUEST_FAILED", "请求失败");
     throw new AdminApiError(payload.error.code, payload.error.message, response.status, payload.error.fields);

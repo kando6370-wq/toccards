@@ -48,6 +48,7 @@ class _Billing extends InAppPurchasePlatform {
   final events = StreamController<List<PurchaseDetails>>.broadcast();
   int micros = 4990000;
   String? offer = 'welcome';
+  List<String> basePlans = ['monthly'];
   GooglePlayPurchaseParam? launched;
   @override
   Stream<List<PurchaseDetails>> get purchaseStream => events.stream;
@@ -60,22 +61,23 @@ class _Billing extends InAppPurchasePlatform {
       productType: ProductType.subs,
       title: 'Premium',
       subscriptionOfferDetails: [
-        SubscriptionOfferDetailsWrapper(
-          basePlanId: 'monthly',
-          offerId: offer,
-          offerIdToken: 'token-$micros',
-          offerTags: [],
-          pricingPhases: [
-            PricingPhaseWrapper(
-              billingCycleCount: 0,
-              billingPeriod: 'P1M',
-              formattedPrice: (micros / 1000000).toStringAsFixed(2),
-              priceAmountMicros: micros,
-              priceCurrencyCode: 'USD',
-              recurrenceMode: RecurrenceMode.infiniteRecurring,
-            ),
-          ],
-        ),
+        for (final basePlan in basePlans)
+          SubscriptionOfferDetailsWrapper(
+            basePlanId: basePlan,
+            offerId: offer,
+            offerIdToken: 'token-$micros',
+            offerTags: [],
+            pricingPhases: [
+              PricingPhaseWrapper(
+                billingCycleCount: 0,
+                billingPeriod: 'P1M',
+                formattedPrice: (micros / 1000000).toStringAsFixed(2),
+                priceAmountMicros: micros,
+                priceCurrencyCode: 'USD',
+                recurrenceMode: RecurrenceMode.infiniteRecurring,
+              ),
+            ],
+          ),
       ],
     );
     return ProductDetailsResponse(
@@ -101,6 +103,7 @@ class _Server implements HttpClientAdapter {
       acknowledgeFailed = false;
   String? unavailablePlacement;
   final catalogs = <String>[];
+  final admitted = <Map<String, String>>[];
   int verifications = 0, acknowledgements = 0;
   final secondOwner = Completer<void>();
   final firstHandoff = Completer<void>();
@@ -131,6 +134,7 @@ class _Server implements HttpClientAdapter {
       final published = placement == 'modal' ? modalPublished : pagePublished;
       data = {
         'status': published ? 'configured' : 'unconfigured',
+        'products': admitted,
         'config': !published
             ? null
             : {
@@ -331,6 +335,51 @@ void main() {
       );
     }
   }
+  testWidgets(
+    'a disabled placement still sells an admitted offer after three unavailable plans',
+    (tester) async {
+      server.pagePublished = false;
+      for (final product in [
+        'a-retired',
+        'b-other-region',
+        'c-unavailable',
+        'premium',
+      ]) {
+        server.admitted.add({
+          'product_id': product,
+          'base_plan_id': 'monthly',
+          'offer_id': 'welcome',
+        });
+      }
+      billing.basePlans.addAll(['monthly-b', 'monthly-c', 'monthly-d']);
+      for (final basePlan in billing.basePlans.skip(1)) {
+        server.admitted.add({
+          'product_id': 'premium',
+          'base_plan_id': basePlan,
+          'offer_id': 'welcome',
+        });
+      }
+      final router = await openProfile(tester);
+      router.go('/subscription');
+      await tester.pumpAndSettle();
+      expect(find.text('monthly'), findsOneWidget);
+      expect(find.text('monthly-b'), findsOneWidget);
+      expect(find.text('monthly-c'), findsOneWidget);
+      expect(find.text('monthly-d'), findsNothing);
+      expect(find.text('Price unavailable'), findsNothing);
+      final checkout = find.byKey(const Key('subscription-purchase-button'));
+      await tester.ensureVisible(checkout);
+      expect(tester.widget<FilledButton>(checkout).onPressed, isNotNull);
+      await tester.tap(checkout);
+      for (var i = 0; i < 10 && billing.launched == null; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(billing.launched?.productDetails.id, 'premium');
+      expect(billing.launched?.offerToken, 'token-${billing.micros}');
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets(
     'an unavailable Play service still leaves a closable full paywall with Restore and a retry',
     (tester) async {

@@ -47,6 +47,15 @@ function createHooks() {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test("order filters report the HTTP failure when a proxy returns plain text", async () => {
+  const code = `${compileFunction("adminRequest")} return adminRequest;`;
+  const request = new Function("API_BASE", "fetch", "createAdminRequestHeaders", "dispatchSessionExpiredOnUnauthorized", "AdminApiError", code)(
+    "", async () => new Response("Internal Server Error", { status: 500 }), () => new Headers(), () => {},
+    class extends Error { constructor(code, message, status) { super(message); this.code = code; this.status = status; } },
+  );
+  await assert.rejects(request("/billing/orders/options"), { code: "REQUEST_FAILED", status: 500, message: /HTTP 500/ });
+});
+
 test("version management labels Google as Android without changing its PATCH platform", () => {
   const appVersionPlatformLabel = new Function(
     `${compileFunction("appVersionPlatformLabel")} return appVersionPlatformLabel;`,
