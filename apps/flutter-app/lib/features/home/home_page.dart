@@ -519,7 +519,7 @@ class _HomePageState extends ConsumerState<HomePage>
   }
 }
 
-class _Header extends StatelessWidget {
+class _Header extends ConsumerWidget {
   const _Header({
     required this.currencyCode,
     required this.currencySymbol,
@@ -537,8 +537,10 @@ class _Header extends StatelessWidget {
   final VoidCallback onCurrencyPressed;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isAndroid = Theme.of(context).platform == TargetPlatform.android;
+    final showPlayEntry = isAndroid && ref.watch(subscriptionPageEntryVisibleProvider) &&
+        ref.watch(subscriptionControllerProvider.select((state) => state.premiumState)) == AppPremiumState.free;
     double androidSegmentWidth(double minimumWidth) {
       final textScaler = MediaQuery.textScalerOf(context);
       final scale = textScaler.scale(16) / 16;
@@ -658,7 +660,7 @@ class _Header extends StatelessWidget {
         // The two rows preserve full-size tab labels on compact screens.
         final tabsWidth = overviewWidth + 8 + performanceWidth;
         final minSingleRowWidth = isAndroid
-            ? tabsWidth + 8 + 98
+            ? tabsWidth + 8 + (showPlayEntry ? 32 : 0) + 98
             : 200.0 + 8 + 32 + 98;
         if (constraints.maxWidth < minSingleRowWidth) {
           return Column(

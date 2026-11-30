@@ -24,11 +24,36 @@ async function list(env: Env, resource: string, field: string) {
   } while (token);
   return all;
 }
+export type PlayCatalogPlan = PlayPlan & { countries: string[]; billingPeriod: string | null; freeTrial: boolean; trial?: { countries: string[]; duration: string; periods: number } };
+export function playDisplayId(p: PlayPlan): string { return [p.product_id, p.base_plan_id, p.offer_id].join('/'); }
+export function planFromDisplayId(id: string): PlayPlan | null {
+  const parts = id.split('/');
+  if (parts.length === 3 && !parts[1] && /^[a-z0-9][a-z0-9._]{0,149}$/.test(parts[0]) && /^[a-z0-9][a-z0-9-]{0,62}$/.test(parts[2])) {
+    return { product_id: parts[0], base_plan_id: "", offer_id: parts[2] };
+  }
+  return parts.length === 3 ? parsePlan({ product_id: parts[0], base_plan_id: parts[1], offer_id: parts[2] }) : null;
+}
+
+// The mobile Billing client exposes the backwards-compatible buy option for INAPP products.
+export async function oneTimeCatalog(env: Env): Promise<PlayCatalogPlan[]> {
+  const result: PlayCatalogPlan[] = [];
+  for (const product of await list(env, "oneTimeProducts", "oneTimeProducts")) {
+    if (product.packageName !== env.GOOGLE_PLAY_PACKAGE_NAME || typeof product.productId !== "string" || !Array.isArray(product.purchaseOptions)) continue;
+    const options = product.purchaseOptions.filter(isRecord).filter(o => o.state === "ACTIVE" && isRecord(o.buyOption) && o.buyOption.legacyCompatible === true);
+    if (options.length !== 1) continue;
+    const option = options[0];
+    if (!isRecord(option.buyOption) || option.buyOption.multiQuantityEnabled || typeof option.purchaseOptionId !== "string" || !Array.isArray(option.regionalPricingAndAvailabilityConfigs)) continue;
+    const countries = option.regionalPricingAndAvailabilityConfigs.filter(isRecord).filter(r => r.availability === "AVAILABLE" && typeof r.regionCode === "string").map(r => String(r.regionCode));
+    if (countries.length) result.push({ product_id: product.productId, base_plan_id: "", offer_id: option.purchaseOptionId, countries, billingPeriod: null, freeTrial: false });
+  }
+  return result;
+}
+
 export async function storeCatalog(env: Env) {
   if (!env.GOOGLE_PLAY_PUBLISHER_EMAIL?.trim() || !env.GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY?.trim()) {
     throw new PlayError("GOOGLE_PLAY_PUBLISHER_NOT_CONFIGURED");
   }
-  const catalog: Array<PlayPlan & { countries: string[] }> = [];
+  const catalog: PlayCatalogPlan[] = [];
   for (const product of await list(env, "subscriptions", "subscriptions")) {
     if (product.packageName !== env.GOOGLE_PLAY_PACKAGE_NAME || typeof product.productId !== "string" || !Array.isArray(product.basePlans) || product.archived) continue;
     for (const base of product.basePlans.filter(isRecord)) {
@@ -36,12 +61,19 @@ export async function storeCatalog(env: Env) {
       const countries = Array.isArray(base.regionalConfigs) ? base.regionalConfigs.filter(isRecord)
         .filter(region => region.newSubscriberAvailability === true && typeof region.regionCode === "string").map(r => String(r.regionCode)) : [];
       if (!countries.length) continue;
-      const plan = {product_id:product.productId,base_plan_id:base.basePlanId,offer_id:"",countries};
+      const duration = base.autoRenewingBasePlanType.billingPeriodDuration;
+      const plan = {product_id:product.productId,base_plan_id:base.basePlanId,offer_id:"",countries,
+        billingPeriod: typeof duration === "string" ? duration : null, freeTrial: false};
       catalog.push(plan);
       for (const offer of await list(env, `subscriptions/${encodeURIComponent(product.productId)}/basePlans/${encodeURIComponent(base.basePlanId)}/offers`, "subscriptionOffers")) {
         if (offer.state !== "ACTIVE" || offer.packageName !== product.packageName || offer.productId !== product.productId || offer.basePlanId !== base.basePlanId || typeof offer.offerId !== "string") continue;
         const regions = Array.isArray(offer.regionalConfigs) ? offer.regionalConfigs.filter(isRecord).filter(r => r.newSubscriberAvailability === true && countries.includes(String(r.regionCode))).map(r => String(r.regionCode)) : [];
-        if (regions.length) catalog.push({...plan,offer_id:offer.offerId,countries:regions});
+        const first = Array.isArray(offer.phases) ? offer.phases[0] : null;
+        const freeRegions = isRecord(first) && Array.isArray(first.regionalConfigs) ? first.regionalConfigs.filter(isRecord)
+          .filter(r => regions.includes(String(r.regionCode)) && isRecord(r.free)).map(r => String(r.regionCode)) : [];
+        const trial = freeRegions.length && isRecord(first) && typeof first.duration === "string" && Number.isSafeInteger(first.recurrenceCount)
+          ? { countries: freeRegions, duration: first.duration, periods: Number(first.recurrenceCount) } : undefined;
+        if (regions.length) catalog.push({...plan,offer_id:offer.offerId,countries:regions,freeTrial:freeRegions.length>0,trial});
       }
     }
   }

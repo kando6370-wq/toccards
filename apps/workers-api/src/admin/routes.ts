@@ -683,6 +683,7 @@ adminRoutes.post("/auth/refresh", async (c) => {
 });
 
 adminRoutes.use("*", requireAdmin);
+adminRoutes.route("/google-play/display", createSubscriptionConfigAdminRoutes({ googlePlay: true }));
 adminRoutes.route("/google-play", playAdmin);
 adminRoutes.route("/", createSubscriptionConfigAdminRoutes());
 
@@ -910,8 +911,8 @@ async function billingOrders(c: Context<AdminBindings>, mode: "options" | "expor
   const source = `FROM (${sources.join(" UNION ALL ")}) orders`;
   if (mode === "options") {
     const options = await bindAdminQuery(c.env.DB, `SELECT
-      ARRAY_AGG(DISTINCT country ORDER BY country) FILTER (WHERE NULLIF(TRIM(country), '') IS NOT NULL) AS countries,
-      ARRAY_AGG(DISTINCT sku ORDER BY sku) FILTER (WHERE NULLIF(TRIM(sku), '') IS NOT NULL) AS skus ${source}`, bindings)
+      JSONB_AGG(DISTINCT country ORDER BY country) FILTER (WHERE NULLIF(TRIM(country), '') IS NOT NULL) AS countries,
+      JSONB_AGG(DISTINCT sku ORDER BY sku) FILTER (WHERE NULLIF(TRIM(sku), '') IS NOT NULL) AS skus ${source}`, bindings)
       .first<{ countries: string[] | null; skus: string[] | null }>();
     const countries = [...new Set((options?.countries ?? []).map((code) => countryCodeAliases(code)[0]))].sort();
     return c.json({ success: true, data: { countries, skus: options?.skus ?? [], google_play_configured: !!playScope } });

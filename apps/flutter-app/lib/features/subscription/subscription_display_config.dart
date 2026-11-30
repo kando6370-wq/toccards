@@ -228,7 +228,14 @@ String _text(
 }
 
 String _productId(Map<String, Object?> json) {
-  final id = _text(json, 'product_id', 255, required: true);
+  final id = _text(
+    json,
+    'product_id',
+    json['product_id'] is String && (json['product_id'] as String).contains('/')
+        ? 278
+        : 255,
+    required: true,
+  );
   if (id.trim() != id) throw const FormatException('Invalid Product ID');
   return id;
 }

@@ -14,7 +14,11 @@ import 'package:kando_app/shared/ui/toast.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../shared/analytics/app_analytics.dart';
+import '../auth/auth_controller.dart';
 import '../profile/profile_actions.dart';
+import '../../shared/platform/app_commercial_policy.dart';
+import 'google_play_controller.dart';
+import 'google_play_display.dart';
 import 'subscription_analytics.dart';
 import 'subscription_controller.dart';
 import 'subscription_display_config.dart';
@@ -79,16 +83,22 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
   bool _fallbackPurchaseAttempting = false;
   double _sheetDragDistance = 0;
 
+  late final bool _play;
+
   @override
   void initState() {
     super.initState();
+    _play = ref.read(appCommercialPolicyProvider).isAndroid;
     _analyticsScene = subscriptionAnalyticsScene(
       source: widget.source,
       entrySource: widget.entrySource,
       explicitScene: widget.analyticsScene,
     );
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
-      _display = ref.read(subscriptionDisplayFactoryProvider)(
+    if (_play || defaultTargetPlatform == TargetPlatform.iOS) {
+      final factory = _play
+          ? ref.read(playSubscriptionDisplayFactoryProvider)
+          : ref.read(subscriptionDisplayFactoryProvider);
+      _display = factory(
         widget.sheet ? SubscriptionPageType.modal : SubscriptionPageType.page,
       )..addListener(_onDisplayChanged);
     }
@@ -149,7 +159,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
             !purchase.isPurchasing &&
             !purchase.isRestoring &&
             !purchase.isPurchasePending) {
-          unawaited(_display!.load());
+          unawaited(_display!.load(refreshConfig: _play));
         }
         return;
       }
@@ -167,11 +177,26 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(subscriptionControllerProvider);
+    final playPolicy = _play ? ref.watch(playPolicyProvider).current : null;
+    if (_play) {
+      ref.listen(authControllerProvider.select((a) => a.session?.dataSpaceId), (
+        old,
+        next,
+      ) {
+        if (old == next) return;
+        _display?.dispose();
+        _display = ref.read(playSubscriptionDisplayFactoryProvider)(
+          widget.sheet ? SubscriptionPageType.modal : SubscriptionPageType.page,
+        )..addListener(_onDisplayChanged);
+        unawaited(_display!.load());
+      });
+    }
     final display = _display;
     final busy =
         state.isPurchasing || state.isRestoring || state.isPurchasePending;
     final loading = display?.isLoading ?? state.isLoading;
-    final useUpdatedSkuUi = defaultTargetPlatform == TargetPlatform.iOS;
+    final useUpdatedSkuUi =
+        _play || defaultTargetPlatform == TargetPlatform.iOS;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final pinTitle =
         useUpdatedSkuUi && MediaQuery.sizeOf(context).height >= 820;
@@ -186,7 +211,14 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         ? display?.selectedSku?.offlineTrial == true
         : selectedCard?.product.canUseTrial == true &&
               selectedCard?.product.isTrialProduct == true;
-    final billingNote = selectedCard == null
+    final billingNote = _play && selectedCard != null
+        ? [
+            if (!selectedCard.copy.autoBillingNote &&
+                selectedCard.billingNote.trim().isNotEmpty)
+              selectedCard.billingNote,
+            selectedCard.product.billingSummary,
+          ].join('\n')
+        : selectedCard == null
         ? ''
         : selectedCard.copy.autoBillingNote
         ? selectedCard.product.billingSummary
@@ -290,7 +322,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           if (display != null &&
-              display.config?.isLocalFallback != true &&
+              (_play || display.config?.isLocalFallback != true) &&
               selectedCard != null &&
               billingNote.trim().isNotEmpty) ...[
             Text(
@@ -315,7 +347,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
               onPressed: display != null
                   ? (!(display.canPurchase ||
                                 display.canAttemptFallbackPurchase) ||
-                            busy
+                            busy ||
+                            (_play &&
+                                (playPolicy?.sales != true ||
+                                    showOfflineFallback))
                         ? null
                         : () async {
                             final fallbackAttempt = display.showOfflineFallback;
@@ -327,6 +362,31 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                                   ? await display.prepareFallbackPurchase()
                                   : display.selectedCard?.product.product;
                               if (!mounted || selected == null) return;
+                              if (_play) {
+                                final offer = selected.storeData;
+                                if (offer is! PlayChoice) return;
+                                await ref
+                                    .read(
+                                      subscriptionControllerProvider.notifier,
+                                    )
+                                    .purchasePlayDisplayProduct(
+                                      widget.sheet
+                                          ? SubscriptionPageType.modal
+                                          : SubscriptionPageType.page,
+                                      offer,
+                                      scene: _analyticsScene,
+                                    );
+                                if (mounted &&
+                                    ref
+                                            .read(
+                                              subscriptionControllerProvider,
+                                            )
+                                            .errorMessage !=
+                                        null) {
+                                  unawaited(display.load(refreshConfig: true));
+                                }
+                                return;
+                              }
                               unawaited(
                                 ref
                                     .read(
@@ -382,7 +442,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                   : display == null
                   ? Text('SUBSCRIBE', style: purchaseButtonTextStyle)
                   : Text(
-                      showOfflineFallback
+                      _play && showOfflineFallback
+                          ? 'Plans unavailable'
+                          : showOfflineFallback
                           ? display.selectedSku?.offlineTrial == true
                                 ? 'TRY FOR FREE'
                                 : 'SUBSCRIBE'
@@ -427,7 +489,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
               ),
             ],
           ),
-          if (showFallbackAuxiliary)
+          if (showFallbackAuxiliary && !_play)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(

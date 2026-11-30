@@ -39,6 +39,8 @@ class SubscriptionDisplayController extends ChangeNotifier {
     required DisplayConfigLoader loadConfig,
     required DisplayProductLoader loadProducts,
     required TrialEligibilityLoader loadEligibility,
+    this.storeUnavailableMessage =
+        'Could not load plans from the App Store. Check your connection.',
     this.loadBudget = const Duration(seconds: 15),
     this.configBudget = const Duration(seconds: 3),
     this.retryDelays = const [
@@ -54,6 +56,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
   final DisplayConfigLoader _loadConfig;
   final DisplayProductLoader _loadProducts;
   final TrialEligibilityLoader _loadEligibility;
+  final String storeUnavailableMessage;
   final Duration loadBudget, configBudget;
   final List<Duration> retryDelays;
   final Duration offlineRetryDelay;
@@ -74,8 +77,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
   int _cycle = 0;
   Timer? _closeTimer, _offlineRetryTimer;
 
-  bool get closeAvailable =>
-      config != null && _entered.elapsed >= _closeDelay;
+  bool get closeAvailable => config != null && _entered.elapsed >= _closeDelay;
   bool get usesRemoteConfiguration => config != null && !_usedFallback;
   bool get _supportsOfflineFallback =>
       fallback.isLocalFallback &&
@@ -160,7 +162,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     );
   }
 
-  Future<void> load() async {
+  Future<void> load({bool refreshConfig = false}) async {
     if (_disposed || isVerifying) return;
     _offlineRetryTimer?.cancel();
     final cycle = ++_cycle;
@@ -171,7 +173,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     errorMessage = null;
     _notify();
     try {
-      if (config == null) {
+      if (config == null || refreshConfig) {
         SubscriptionDisplayConfig? remote;
         try {
           remote = await _loadConfig(
@@ -307,8 +309,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
           _useConfig(fallback);
         }
         products = const {};
-        errorMessage =
-            'Could not load plans from the App Store. Check your connection.';
+        errorMessage = storeUnavailableMessage;
       }
     } finally {
       if (active()) {

@@ -40,6 +40,24 @@ export function verifiedPurchase(raw: unknown, plans: PlayPlan[], now: Date) {
     orderIds: [...new Set(items.flatMap(i => i.orderId ? [i.orderId] : []))] };
 }
 
+function verifiedOneTime(raw: unknown, plans: PlayPlan[]) {
+  const value = record(raw), status = record(value.purchaseStateContext).purchaseState;
+  if (value.kind !== "androidpublisher#productPurchaseV2" || !["PURCHASED", "CANCELLED", "PENDING"].includes(String(status)) ||
+      !Array.isArray(value.productLineItem) || value.productLineItem.length !== 1 ||
+      (value.testPurchaseContext !== undefined && !isRecord(value.testPurchaseContext))) throw new PlayError("GOOGLE_PLAY_UNKNOWN_STATE");
+  const item = record(value.productLineItem[0]), details = record(item.productOfferDetails);
+  const plan = plans.find(p => !p.base_plan_id && p.product_id === item.productId && p.offer_id === details.purchaseOptionId);
+  if (!plan || details.rentOfferDetails || details.preorderOfferDetails || details.offerId || (details.quantity ?? 1) !== 1) throw new PlayError("GOOGLE_PLAY_PLAN_NOT_APPROVED", 422);
+  const ack = value.acknowledgementState;
+  if (ack !== "ACKNOWLEDGEMENT_STATE_PENDING" && ack !== "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED") throw new PlayError("GOOGLE_PLAY_UNKNOWN_STATE");
+  const orderId = typeof value.orderId === "string" ? value.orderId : null;
+  const granted = status === "PURCHASED" && details.consumptionState === "CONSUMPTION_STATE_YET_TO_BE_CONSUMED" && details.refundableQuantity === 1;
+  return { ...plan, ack, state: granted ? "ACTIVE" : status === "PENDING" ? "PENDING" : "REVOKED", granted, renew: null, expires: null,
+    startedAt: utc(value.purchaseCompletionTime), predecessor: null, orderId, orderIds: orderId ? [orderId] : [],
+    store: value.testPurchaseContext === undefined ? "live" : "test", country: typeof value.regionCode === "string" ? value.regionCode : null,
+    accountRefs: typeof value.obfuscatedExternalAccountId === "string" ? [value.obfuscatedExternalAccountId] : [] };
+}
+
 export async function accountRef(env: Env, scope: string, ownerId: string) {
   const candidate = await playDigest(env, scope, "account", ownerId);
   const row = await env.DB.prepare(`INSERT INTO google_play_account(scope,owner_id,account_ref)
@@ -58,15 +76,24 @@ export async function syncPurchase(env: Env, scope: string, token: string, expec
   const held = await db.prepare(`INSERT INTO google_play_purchase(scope,token_hash,token_encrypted,chain_id,lease_id,lease_until,next_check_at)
     VALUES(?,?,?,?,?,?,?) ON CONFLICT(scope,token_hash) DO UPDATE SET lease_id=excluded.lease_id,lease_until=excluded.lease_until
     WHERE google_play_purchase.lease_until IS NULL OR google_play_purchase.lease_until <= ?
-    RETURNING owner_id,chain_id,store_kind,attempts,superseded`)
+    RETURNING owner_id,chain_id,store_kind,attempts,superseded,base_plan_id`)
     .bind(scope, hash, await sealToken(env, scope, token), hash, lease, leaseUntil, leaseUntil, stamp)
-    .first<{owner_id: string | null; chain_id: string; store_kind: string | null; attempts: number; superseded: boolean}>();
+    .first<{owner_id: string | null; chain_id: string; store_kind: string | null; attempts: number; superseded: boolean; base_plan_id: string | null}>();
   if (!held) throw new PlayError("GOOGLE_PLAY_SYNC_PENDING", 409);
   try {
-    if (expectedOwner && held.owner_id && held.owner_id !== expectedOwner) throw new PlayError("GOOGLE_PLAY_OWNER_CONFLICT", 403);
     const plans = await db.prepare("SELECT product_id,base_plan_id,offer_id FROM google_play_product WHERE scope = ?")
       .bind(scope).all<PlayPlan>();
-    const purchase = verifiedPurchase(await publisher(env, `purchases/subscriptionsv2/tokens/${encodeURIComponent(token)}`), plans.results, now);
+    const path = `tokens/${encodeURIComponent(token)}`;
+    const oneTime = async () => verifiedOneTime(await publisher(env, `purchases/productsv2/${path}`), plans.results);
+    let purchase;
+    if (held.base_plan_id === "") purchase = await oneTime();
+    else {
+      try { purchase = verifiedPurchase(await publisher(env, `purchases/subscriptionsv2/${path}`), plans.results, now); }
+      catch (error) {
+        if (!(error instanceof PlayError) || error.status !== 404 || held.base_plan_id !== null || !plans.results.some(p => !p.base_plan_id)) throw error;
+        purchase = await oneTime();
+      }
+    }
     const previousHash = purchase.predecessor ? await playDigest(env, scope, "token", purchase.predecessor) : null;
     const predecessor = previousHash && previousHash !== hash ? await db.prepare(`SELECT owner_id,chain_id,store_kind FROM google_play_purchase
       WHERE scope=? AND token_hash=?`).bind(scope, previousHash).first<typeof held>() : null;
@@ -79,11 +106,19 @@ export async function syncPurchase(env: Env, scope: string, token: string, expec
     }
     const [ownerId] = owners;
     if (!ownerId) throw new PlayError("GOOGLE_PLAY_UNCLAIMED", 409);
-    if (owners.size !== 1 || (expectedOwner && expectedOwner !== ownerId) ||
-        [held.store_kind, predecessor?.store_kind].some(k => k && k !== purchase.store)) throw new PlayError("GOOGLE_PLAY_OWNER_CONFLICT", 403);
-    const eligibleTest = purchase.store === "live" || Boolean(await db.prepare("SELECT 1 FROM google_play_test_space WHERE scope=? AND owner_id=?")
-      .bind(scope, ownerId).first());
-    const liveOwner = await db.prepare("SELECT 1 FROM platform_account WHERE id=? AND platform='android' AND status='active'").bind(ownerId).first();
+    const bindings = await db.prepare(`SELECT billing_id,effective_id,active FROM google_play_owner
+      WHERE billing_id IN (${[...owners].map(() => "?").join(",")})`).bind(...owners).all<{
+        billing_id: string; effective_id: string; active: boolean;
+      }>();
+    const effectiveOwner = bindings.results[0]?.effective_id;
+    if (!effectiveOwner || bindings.results.length !== owners.size || bindings.results.some(b => b.effective_id !== effectiveOwner) ||
+        (expectedOwner && expectedOwner !== effectiveOwner) || [held.store_kind, predecessor?.store_kind].some(k => k && k !== purchase.store)) {
+      throw new PlayError("GOOGLE_PLAY_OWNER_CONFLICT", 403);
+    }
+    const eligibleTest = purchase.store === "live" || Boolean(await db.prepare(`SELECT 1 FROM google_play_test_space t
+      JOIN google_play_owner b ON b.billing_id=t.owner_id WHERE t.scope=? AND b.effective_id=? AND b.active`)
+      .bind(scope, effectiveOwner).first());
+    const liveOwner = bindings.results.every(b => b.active);
     const deliver = purchase.granted && !held.superseded && Boolean(liveOwner) && eligibleTest;
     const expiryMs = purchase.expires ? Date.parse(purchase.expires) : 0;
     const checkAt = new Date(Math.min(now.getTime() + (purchase.state === "PENDING" ? 60_000 : 6 * 3600_000),
@@ -94,7 +129,7 @@ export async function syncPurchase(env: Env, scope: string, token: string, expec
       started_at=COALESCE(started_at,?),checked_at=?,next_check_at=?,last_error=?,attempts=0 WHERE scope=? AND token_hash=? AND lease_id=? AND (owner_id IS NULL OR owner_id=?) RETURNING granted`)
       .bind(ownerId, predecessor?.chain_id ?? previousHash ?? held.chain_id, previousHash, purchase.store, purchase.state, purchase.product_id, purchase.base_plan_id,
         purchase.offer_id, purchase.expires, purchase.renew, deliver, purchase.ack, purchase.orderId, purchase.country, purchase.startedAt, stamp,
-        purchase.state === "EXPIRED" || purchase.state === "PENDING_PURCHASE_CANCELED" ? null : needsAck ? stamp : checkAt,
+        purchase.state === "EXPIRED" || purchase.state === "REVOKED" || purchase.state === "PENDING_PURCHASE_CANCELED" ? null : needsAck ? stamp : checkAt,
         eligibleTest ? (liveOwner ? null : "OWNER_DELETED") : "TEST_SPACE_NOT_APPROVED", scope, hash, lease, ownerId)];
     // Save all known order IDs before a later renewal changes the latest successful order.
     for (const id of purchase.orderIds) updates.push(db.prepare(`INSERT INTO google_play_order(scope,store_kind,order_id,token_hash,owner_id,product_id,base_plan_id,country)
@@ -102,16 +137,16 @@ export async function syncPurchase(env: Env, scope: string, token: string, expec
       ON CONFLICT(scope,store_kind,order_id) DO NOTHING`).bind(id, scope, hash, lease));
     if (previousHash && previousHash !== hash && purchase.predecessor && deliver) {
       // Replacement can arrive before its predecessor. Persist the link before the old token can be claimed.
-      updates.push(db.prepare(`SELECT google_play_supersede_purchase(scope,?,?,owner_id,chain_id,store_kind,?)
+      updates.push(db.prepare(`SELECT google_play_supersede_purchase(scope,?,?,COALESCE(?,owner_id),chain_id,store_kind,?)
         FROM google_play_purchase WHERE scope=? AND token_hash=? AND granted AND lease_id=?`)
-        .bind(previousHash, await sealToken(env, scope, purchase.predecessor), stamp, scope, hash, lease));
+        .bind(previousHash, await sealToken(env, scope, purchase.predecessor), predecessor?.owner_id ?? null, stamp, scope, hash, lease));
     }
     const results = await db.batch<{granted: boolean}>(updates);
     if (results[0]?.meta.changes !== 1) throw new PlayError("GOOGLE_PLAY_SYNC_PENDING", 409);
     // Delivery is durable before acknowledgement. On a timeout re-read Play's acknowledgement state first.
     const delivered = results[0].results[0]?.granted === true;
     if (needsAck && delivered) {
-      await publisher(env, `purchases/subscriptions/${encodeURIComponent(purchase.product_id)}/tokens/${encodeURIComponent(token)}:acknowledge`, "POST");
+      await publisher(env, `purchases/${purchase.base_plan_id ? "subscriptions" : "products"}/${encodeURIComponent(purchase.product_id)}/tokens/${encodeURIComponent(token)}:acknowledge`, "POST");
       await db.prepare(`UPDATE google_play_purchase SET acknowledgement='ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED',next_check_at=? WHERE scope=? AND token_hash=? AND lease_id=?`)
         .bind(checkAt, scope, hash, lease).run();
     }

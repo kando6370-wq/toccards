@@ -1,4 +1,3 @@
-import '../features/subscription/google_play_page.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,14 +18,12 @@ import '../features/scan/scan_page.dart';
 import '../features/search/search_page.dart';
 import '../features/search/set_detail_page.dart';
 import '../features/subscription/subscription_controller.dart';
-import '../features/subscription/subscription_navigation.dart';
 import '../features/subscription/subscription_page.dart';
 import '../features/subscription/subscription_route_page.dart';
 import '../features/subscription/startup_subscription_gate.dart';
 import '../shared/analytics/analytics_events.dart';
 import '../shared/analytics/app_analytics.dart';
 import '../shared/ui/kando_bottom_sheet_page.dart';
-import '../shared/platform/app_commercial_policy.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final router = GoRouter(
@@ -40,20 +37,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               child: HomePage(),
             ),
           );
-          final policy = ref.read(appCommercialPolicyProvider);
-          return OnboardingGate(
-            home: policy.usesAppleSubscription
-                ? const StartupSubscriptionGate(
-                    source: 'cold_start',
-                    home: home,
-                  )
-                : home,
-            firstLaunchHome: policy.usesAppleSubscription
-                ? const StartupSubscriptionGate(
-                    source: 'onboarding',
-                    home: home,
-                  )
-                : home,
+          return const OnboardingGate(
+            home: StartupSubscriptionGate(source: 'cold_start', home: home),
+            firstLaunchHome: StartupSubscriptionGate(
+              source: 'onboarding',
+              home: home,
+            ),
           );
         },
       ),
@@ -162,20 +151,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/subscription',
-        redirect: (context, state) =>
-            ref.read(appCommercialPolicyProvider).isAndroid
-            ? googlePlayEntryRedirect(ref, state)
-            : null,
         pageBuilder: (context, state) {
           final sheet = state.uri.queryParameters['presentation'] == 'sheet';
-          if (ref.read(appCommercialPolicyProvider).isAndroid) {
-            final child = GooglePlayPage(sheet: sheet);
-            if (sheet) {
-              return KandoBottomSheetPage<SubscriptionPaywallResult>(key: state.pageKey,
-              isDismissible: true, enableDrag: true, useSafeArea: true, heightFactor: subscriptionSheetHeightFactor, child: child);
-            }
-            return NoTransitionPage<SubscriptionPaywallResult>(key: state.pageKey, child: child);
-          }
           final source = state.uri.queryParameters['source'];
           final entrySource = state.uri.queryParameters['entry_source'];
           final analyticsScene = state.uri.queryParameters['scene'];
@@ -210,10 +187,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/subscription/success',
-        redirect: (context, state) =>
-            ref.read(appCommercialPolicyProvider).usesAppleSubscription
-            ? null
-            : '/home',
         builder: (context, state) => SubscriptionSuccessPage(
           source: state.uri.queryParameters['source'],
           entrySource: state.uri.queryParameters['entry_source'],

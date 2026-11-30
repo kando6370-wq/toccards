@@ -790,8 +790,54 @@ class SubscriptionController extends Notifier<SubscriptionState> {
   @override
   SubscriptionState build() {
     if (ref.watch(appCommercialPolicyProvider).isAndroid) {
-      final premium = ref.watch(playPolicyProvider.select((p) => p.current?.premium == true));
-      return SubscriptionState(premiumState: premium ? AppPremiumState.premium : AppPremiumState.free);
+      ref.watch(
+        authControllerProvider.select((auth) => auth.session?.dataSpaceId),
+      );
+      _purchasePresentationActive = false;
+      _purchaseAnalyticsContext = null;
+      ref.listen(playPolicyProvider, (_, next) {
+        state = state.copyWith(premiumState: _playEntitlement(next.current));
+      });
+      final play = ref.read(playPolicyProvider.notifier);
+      final events = play.events.listen((message) {
+        if (!ref.mounted) return;
+        if (message == 'Premium is active') {
+          final event = _purchasePresentationActive
+              ? SubscriptionResultEvent.purchaseSuccess
+              : SubscriptionResultEvent.externalPremium;
+          if (_purchasePresentationActive) {
+            _trackPurchaseResult(AnalyticsValue.resultSuccess);
+          }
+          _purchasePresentationActive = false;
+          state = state.copyWith(
+            premiumState: AppPremiumState.premium,
+            isPurchasing: false,
+            isPurchasePending: false,
+            resultEvent: event,
+            resultEventCount: state.resultEventCount + 1,
+            clearError: true,
+          );
+        } else {
+          final pending = message == 'Payment pending';
+          if (!pending) {
+            _trackPurchaseResult(
+              message == 'Purchase canceled'
+                  ? AnalyticsValue.resultCancel
+                  : AnalyticsValue.resultFailed,
+            );
+            _purchasePresentationActive = false;
+          }
+          state = state.copyWith(
+            isPurchasing: false,
+            isPurchasePending: pending,
+            errorMessage: message,
+          );
+        }
+      });
+      ref.onDispose(() => unawaited(events.cancel()));
+      return SubscriptionState(
+        premiumState: _playEntitlement(ref.read(playPolicyProvider).current),
+      );
     }
     ref.watch(
       authControllerProvider.select((auth) {
@@ -1039,10 +1085,30 @@ class SubscriptionController extends Notifier<SubscriptionState> {
     }
   }
 
+  AppPremiumState _playEntitlement(PlayPolicy? policy) =>
+      policy == null || policy.package == null
+      ? AppPremiumState.unknown
+      : policy.premium
+      ? AppPremiumState.premium
+      : AppPremiumState.free;
+
   Future<AppPremiumState> refreshEntitlement({bool showFailure = true}) async {
     if (ref.read(appCommercialPolicyProvider).isAndroid) {
+      await ref.read(authControllerProvider.notifier).startupComplete;
+      if (!ref.mounted || ref.read(authControllerProvider).session == null) {
+        return AppPremiumState.unknown;
+      }
+      final owner = ref.read(authControllerProvider).session?.dataSpaceId;
+      await ref.read(playPolicyProvider.future);
+      if (!ref.mounted ||
+          owner != ref.read(authControllerProvider).session?.dataSpaceId) {
+        return AppPremiumState.unknown;
+      }
       await ref.read(playPolicyProvider.notifier).refresh();
-      return ref.read(playPolicyProvider).current?.premium == true ? AppPremiumState.premium : AppPremiumState.free;
+      return ref.mounted &&
+              owner == ref.read(authControllerProvider).session?.dataSpaceId
+          ? _playEntitlement(ref.read(playPolicyProvider).current)
+          : AppPremiumState.unknown;
     }
     final result = await _refreshEntitlementResult(showFailure: showFailure);
     return result.state;
@@ -1194,7 +1260,49 @@ class SubscriptionController extends Notifier<SubscriptionState> {
     SubscriptionRestoreSource source =
         SubscriptionRestoreSource.subscriptionPage,
   }) async {
-    if (state.isLoading || state.isPurchasePending) return;
+    if (state.isLoading ||
+        state.isPurchasing ||
+        state.isRestoring ||
+        state.isPurchasePending) {
+      return;
+    }
+    if (ref.read(appCommercialPolicyProvider).isAndroid) {
+      final owner = ref.read(authControllerProvider).session?.dataSpaceId;
+      state = state.copyWith(
+        isRestoring: true,
+        isLoading: true,
+        clearResult: true,
+        clearError: true,
+      );
+      final message = await ref.read(playPolicyProvider.notifier).restore();
+      if (!ref.mounted ||
+          owner != ref.read(authControllerProvider).session?.dataSpaceId) {
+        return;
+      }
+      final event =
+          message == 'Premium is active' &&
+              ref.read(playPolicyProvider).current?.premium == true
+          ? SubscriptionResultEvent.restoreSuccess
+          : message.startsWith('No subscription found')
+          ? SubscriptionResultEvent.restoreNotFound
+          : SubscriptionResultEvent.restoreFailed;
+      state = state.copyWith(
+        isRestoring: false,
+        isLoading: false,
+        restoreSource: source,
+        resultEvent: event,
+        resultEventCount: state.resultEventCount + 1,
+      );
+      trackRestoreResult(
+        ref.read(analyticsProvider),
+        event == SubscriptionResultEvent.restoreSuccess
+            ? AnalyticsValue.resultSuccess
+            : event == SubscriptionResultEvent.restoreNotFound
+            ? AnalyticsValue.resultNotFound
+            : AnalyticsValue.resultFailed,
+      );
+      return;
+    }
     if (_client == null || _store != SubscriptionStore.appStore) {
       debugPrint(
         'Unable to restore Apple subscription: StoreKit client is not ready '
@@ -1361,6 +1469,51 @@ class SubscriptionController extends Notifier<SubscriptionState> {
               allowed.contains(p.storeProductId),
         )
         .toList(growable: false);
+  }
+
+  Future<void> purchasePlayDisplayProduct(
+    SubscriptionPageType placement,
+    PlayChoice selected, {
+    required String scene,
+  }) async {
+    if (state.isPurchasing || state.isPurchasePending || state.isRestoring) {
+      return;
+    }
+    final owner = ref.read(authControllerProvider).session?.dataSpaceId;
+    final context = SubscriptionPurchaseAnalyticsContext(
+      product: SubscriptionProductAnalytics(
+        sku: selected.product.id,
+        currency: selected.product.currencyCode,
+        price: selected.product.rawPrice,
+      ),
+      scene: scene,
+    );
+    _purchaseAnalyticsContext = context;
+    trackSubscriptionClick(ref.read(analyticsProvider), context);
+    _purchasePresentationActive = true;
+    state = state.copyWith(
+      isPurchasing: true,
+      clearResult: true,
+      clearError: true,
+    );
+    String? error;
+    try {
+      if (!await ref
+          .read(playPolicyProvider.notifier)
+          .buy(placement, selected)) {
+        error =
+            'Plans changed. Review the current Google Play offer and try again.';
+      }
+    } on Object {
+      error = 'Unable to start your Google Play purchase. Please retry.';
+    }
+    if (error != null &&
+        ref.mounted &&
+        owner == ref.read(authControllerProvider).session?.dataSpaceId) {
+      _trackPurchaseResult(AnalyticsValue.resultFailed);
+      _purchasePresentationActive = false;
+      state = state.copyWith(isPurchasing: false, errorMessage: error);
+    }
   }
 
   Future<void> purchaseDisplayProduct(

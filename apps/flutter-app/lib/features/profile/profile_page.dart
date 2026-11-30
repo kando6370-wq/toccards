@@ -41,12 +41,8 @@ class ProfilePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authControllerProvider);
     final subscription = ref.watch(subscriptionControllerProvider);
-    final usesSubscription = ref.watch(
-      appCommercialPolicyProvider.select(
-        (value) => value.usesAppleSubscription,
-      ),
-    );
-    final isRestoring = usesSubscription && subscription.isRestoring;
+    final isAndroid = ref.watch(appCommercialPolicyProvider).isAndroid;
+    final isRestoring = subscription.isRestoring;
 
     return PopScope(
       canPop: !isRestoring,
@@ -93,8 +89,12 @@ class ProfilePage extends ConsumerWidget {
                                     .read(analyticsProvider)
                                     .track(AnalyticsEvent.refreshClick);
                                 ref.invalidate(profileVersionProvider);
-                                if (!usesSubscription) {
-                                  ref.invalidate(playDisplayConfigProvider(SubscriptionPageType.page));
+                                if (isAndroid) {
+                                  ref.invalidate(
+                                    playDisplayConfigProvider(
+                                      SubscriptionPageType.page,
+                                    ),
+                                  );
                                 }
                                 await ref
                                     .read(authControllerProvider.notifier)
@@ -148,13 +148,13 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
       if (!mounted) return;
       final session = ref.read(authControllerProvider).session;
       if (session?.isUser != true) return;
-      if (!ref.read(appCommercialPolicyProvider).usesAppleSubscription) return;
 
       final premiumState = await ref
           .read(subscriptionControllerProvider.notifier)
           .refreshEntitlement(showFailure: false)
           .timeout(const Duration(seconds: 25));
       if (!mounted || premiumState != AppPremiumState.free) return;
+      if (!ref.read(subscriptionPageEntryVisibleProvider)) return;
       final currentSession = ref.read(authControllerProvider).session;
       if (currentSession?.isUser != true ||
           currentSession?.userId != session?.userId ||
@@ -179,11 +179,10 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
   Widget build(BuildContext context) {
     final session = widget.authState.session;
     final subscription = ref.watch(subscriptionControllerProvider);
-    final usesSubscription = ref.watch(
-      appCommercialPolicyProvider.select(
-        (value) => value.usesAppleSubscription,
-      ),
-    );
+    final isAndroid = ref.watch(appCommercialPolicyProvider).isAndroid;
+    final play = isAndroid ? ref.watch(playPolicyProvider).current : null;
+    final usesSubscription =
+        !isAndroid || play?.legacyFree != true || play?.premium == true;
     if (usesSubscription) {
       ref.listen(subscriptionControllerProvider, (previous, next) {
         if (next.resultEventCount != previous?.resultEventCount &&
@@ -249,7 +248,7 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
               132,
             ),
             children: [
-              if (usesSubscription &&
+              if (ref.watch(subscriptionPageEntryVisibleProvider) &&
                   subscription.premiumState == AppPremiumState.free) ...[
                 _UpgradeBanner(
                   onTap: () => context.push(
@@ -298,29 +297,22 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
                                   source: SubscriptionRestoreSource.profile,
                                 ),
                     ),
+                    if (isAndroid && play?.premium == true)
+                      _MenuRow(
+                        icon: Icons.event,
+                        label: play!.expires == null
+                            ? 'Lifetime Premium'
+                            : '${play.renews == true ? 'Renews' : 'Active until'} ${play.expires!.split('T').first}',
+                        onTap: () => managePlaySubscription(play),
+                      ),
+                    if (isAndroid)
+                      _MenuRow(
+                        icon: Icons.open_in_new,
+                        label: 'Manage in Google Play',
+                        onTap: () => managePlaySubscription(play),
+                      ),
                   ],
                 ),
-                const SizedBox(height: 24),
-              ],
-              if (ref.watch(appCommercialPolicyProvider).isAndroid &&
-                  (ref.watch(playPolicyProvider).current?.metered == true || ref.watch(playPolicyProvider).current?.premium == true)) ...[
-                _SectionLabel('Google Play'),
-                _MenuCard(children: [
-                  if (ref.watch(subscriptionPageEntryVisibleProvider))
-                    _MenuRow(
-                      icon: Icons.star_outline,
-                      label: 'View Premium plans',
-                      onTap: () => context.openSubscriptionPaywall('/subscription'),
-                    ),
-                  if (ref.watch(playPolicyProvider).current case final policy? when policy.premium)
-                    _MenuRow(icon: Icons.event, label: '${policy.renews == true ? 'Renews' : 'Active until'} ${policy.expires?.split('T').first ?? ''}', onTap: () => managePlaySubscription(policy)),
-                  _MenuRow(icon: Icons.restore, label: 'Restore purchases', onTap: () async {
-                    if (!isUser) { await _signIn(); return; }
-                    final message = await ref.read(playPolicyProvider.notifier).restore();
-                    if (context.mounted) showKandoTopToast(context, message: message, type: KandoTopToastType.info);
-                  }),
-                  _MenuRow(icon: Icons.open_in_new, label: 'Manage in Google Play', onTap: () => managePlaySubscription(ref.read(playPolicyProvider).current)),
-                ]),
                 const SizedBox(height: 24),
               ],
               _SectionLabel('Support'),

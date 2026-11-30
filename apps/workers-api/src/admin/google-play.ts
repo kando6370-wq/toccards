@@ -48,9 +48,10 @@ async function orders(c: Context<AdminBindings>, exporting: boolean) {
   }
   const asOf = new Date().toISOString();
   const summary=await db.prepare(`SELECT COUNT(*)::int AS total,
-    COUNT(DISTINCT p.chain_id) FILTER (WHERE p.granted AND NOT p.superseded AND p.expires_at>?
-      AND EXISTS (SELECT 1 FROM platform_account a WHERE a.id=p.owner_id AND a.platform='android' AND a.status='active')
-      AND (p.store_kind='live' OR EXISTS (SELECT 1 FROM google_play_test_space t WHERE t.scope=p.scope AND t.owner_id=p.owner_id)))::int AS active_chains,
+    COUNT(DISTINCT p.chain_id) FILTER (WHERE p.granted AND NOT p.superseded AND (p.expires_at>? OR (p.base_plan_id='' AND p.expires_at IS NULL))
+      AND EXISTS (SELECT 1 FROM google_play_owner b WHERE b.billing_id=p.owner_id AND b.active)
+      AND (p.store_kind='live' OR EXISTS (SELECT 1 FROM google_play_test_space t JOIN google_play_owner tester ON tester.billing_id=t.owner_id
+        JOIN google_play_owner b ON b.effective_id=tester.effective_id WHERE t.scope=p.scope AND b.billing_id=p.owner_id AND tester.active)))::int AS active_chains,
     COUNT(DISTINCT o.order_id) FILTER(WHERE e.kind IS NOT NULL)::int AS order_count,
     SUM(e.usd_micros) FILTER(WHERE e.kind='charge') AS gross_usd_micros,SUM(e.usd_micros) FILTER(WHERE e.kind='refund') AS refund_usd_micros,
     SUM(CASE WHEN e.kind='refund' THEN -e.usd_micros ELSE e.usd_micros END) AS net_usd_micros,
@@ -144,7 +145,7 @@ playAdmin.post("/orders/reconcile", async c => {
   if(prior) return prior.admin_id===admin && prior.payload_hash===hash ? c.json(ok(prior.after_value)) : c.json(error("IDEMPOTENCY_CONFLICT"),409);
   const result=await reconcileOrderId(c.env,scope,body.order_id);
   const audit=await c.env.DB.prepare(`INSERT INTO google_play_audit(scope,request_id,admin_id,action,payload_hash,after_value,reason,created_at)
-    VALUES(?,?,?,'reconcile_order',?,?::jsonb,?,?) ON CONFLICT(scope,request_id) DO UPDATE SET request_id=excluded.request_id
+    VALUES(?,?,?,'reconcile_order',?,?::text::jsonb,?,?) ON CONFLICT(scope,request_id) DO UPDATE SET request_id=excluded.request_id
     WHERE google_play_audit.payload_hash=excluded.payload_hash AND google_play_audit.admin_id=excluded.admin_id RETURNING after_value`)
     .bind(scope,body.request_id,admin,hash,JSON.stringify(result),body.reason.trim(),new Date().toISOString()).first();
   return audit ? c.json(ok(result)) : c.json(error("IDEMPOTENCY_CONFLICT"),409);
@@ -172,13 +173,14 @@ playAdmin.post("/:resource", async c => {
     mutateArgs=[...beforeArgs,event,revision+1,revision,revision];
   } else if(action==="configs") {
     if(!isPageType(body.placement) || !["save","enable","disable"].includes(String(body.operation))) return c.json(error("INVALID_CONFIG"),422);
+    if (await db.prepare("SELECT 1 FROM subscription_display_config WHERE scope=? AND page_type=? LIMIT 1").bind(scope,body.placement).first()) return c.json(error("USE_SHARED_CONFIG_EDITOR"),409);
     beforeSql="SELECT * FROM google_play_display WHERE scope=? AND placement=?";beforeArgs=[scope,body.placement];
     if(body.operation==="save") {
       const config=displayConfig(body.draft);
       if(!config) return c.json(error("INVALID_CONFIG"),422);
       const approved=await db.prepare("SELECT product_id,base_plan_id,offer_id FROM google_play_product WHERE scope=?").bind(scope).all<PlayPlan>();
       if(config.plans.some(p=>!approved.results.some(a=>planKey(a)===planKey(p)))) return c.json(error("PRODUCT_NOT_APPROVED"),422);
-      mutateSql=`INSERT INTO google_play_display(scope,placement,draft,revision) SELECT ?,?,?::jsonb,? WHERE (SELECT COALESCE(MAX(revision),0) FROM prior)=?
+      mutateSql=`INSERT INTO google_play_display(scope,placement,draft,revision) SELECT ?,?,?::text::jsonb,? WHERE (SELECT COALESCE(MAX(revision),0) FROM prior)=?
         ON CONFLICT(scope,placement) DO UPDATE SET draft=excluded.draft,revision=excluded.revision WHERE google_play_display.revision=? RETURNING *`;
       mutateArgs=[...beforeArgs,JSON.stringify(config),revision+1,revision,revision];
     } else {

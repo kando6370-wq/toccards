@@ -24,6 +24,7 @@ import 'subscription_singular_events.dart';
 class PlayPolicy {
   const PlayPolicy({
     this.metered = false,
+    this.legacyFree = false,
     this.premium = false,
     this.sales = false,
     this.account,
@@ -32,12 +33,13 @@ class PlayPolicy {
     this.expires,
     this.renews,
   });
-  final bool metered, premium, sales;
+  final bool metered, legacyFree, premium, sales;
   final String? account, package, product, expires;
   final bool? renews;
 
   factory PlayPolicy.fromJson(Map<String, dynamic> data) => PlayPolicy(
     metered: data['access_policy'] == 'metered',
+    legacyFree: data['access_policy'] == 'legacy_free',
     premium: data['premium'] == true,
     sales: data['sales_available'] == true,
     account: data['account_ref'] as String?,
@@ -56,30 +58,42 @@ extension CurrentPlayPolicy on AsyncValue<PlayPolicy> {
 typedef PlayCatalog = ({String title, List<PlayChoice> choices});
 
 class PlayChoice {
-  PlayChoice(this.product, this.offer, this.label, this.isDefault);
+  PlayChoice(
+    this.product,
+    this.offer,
+    this.label,
+    this.isDefault, {
+    this.buyOption,
+  });
   final GooglePlayProductDetails product;
-  final SubscriptionOfferDetailsWrapper offer;
+  final SubscriptionOfferDetailsWrapper? offer;
+  final String? buyOption;
   final String label;
   final bool isDefault;
-  String get key => '${product.id}/${offer.basePlanId}/${offer.offerId ?? ''}';
-  String get terms => offer.pricingPhases
-      .map((p) {
-        final period = playPeriod(p.billingPeriod);
-        if (p.recurrenceMode == RecurrenceMode.infiniteRecurring) {
-          return '${p.formattedPrice} every $period until canceled';
-        }
-        if (p.priceAmountMicros == 0 && p.billingCycleCount == 1) {
-          return 'Free for $period';
-        }
-        return '${p.formattedPrice} every $period for ${p.billingCycleCount} billing cycles';
-      })
-      .join(', then ');
-  String get priceIdentity => offer.pricingPhases
-      .map(
-        (p) =>
-            '${p.priceCurrencyCode}/${p.priceAmountMicros}/${p.billingPeriod}/${p.billingCycleCount}/${p.recurrenceMode}/${p.formattedPrice}',
-      )
-      .join('|');
+  String get key =>
+      '${product.id}/${offer?.basePlanId ?? ''}/${buyOption ?? offer?.offerId ?? ''}';
+  String get terms => offer == null
+      ? '${product.price}, one-time purchase.'
+      : offer!.pricingPhases
+            .map((p) {
+              final period = playPeriod(p.billingPeriod);
+              if (p.recurrenceMode == RecurrenceMode.infiniteRecurring) {
+                return '${p.formattedPrice} every $period until canceled';
+              }
+              if (p.priceAmountMicros == 0 && p.billingCycleCount == 1) {
+                return 'Free for $period';
+              }
+              return '${p.formattedPrice} every $period for ${p.billingCycleCount} billing cycles';
+            })
+            .join(', then ');
+  String get priceIdentity => offer == null
+      ? '$key/${product.currencyCode}/${product.rawPrice}/${product.price}'
+      : offer!.pricingPhases
+            .map(
+              (p) =>
+                  '${p.priceCurrencyCode}/${p.priceAmountMicros}/${p.billingPeriod}/${p.billingCycleCount}/${p.recurrenceMode}/${p.formattedPrice}',
+            )
+            .join('|');
 }
 
 String playPeriod(String iso) {
@@ -151,7 +165,10 @@ final playDisplayConfigProvider =
       placement,
     ) async {
       final policy = await ref.watch(playPolicyProvider.future);
-      if (!ref.mounted || !policy.metered || !policy.sales || policy.premium) {
+      if (!ref.mounted ||
+          policy.legacyFree ||
+          policy.premium ||
+          policy.package == null) {
         return null;
       }
       return ref.read(playPolicyProvider.notifier)._displayConfig(placement);
@@ -164,7 +181,7 @@ final playCatalogProvider = FutureProvider.autoDispose
         playDisplayConfigProvider(placement).future,
       );
       if (!ref.mounted) return (title: 'Premium', choices: <PlayChoice>[]);
-      return play._choicesForConfig(config);
+      return play.choicesForConfig(config);
     }, retry: (_, _) => null);
 
 class PlayController extends AsyncNotifier<PlayPolicy> {
@@ -196,7 +213,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
       return const PlayPolicy();
     }
     final policy = await _readPolicy(session!, generation, rebind: true);
-    if (generation == _generation && session.isUser && policy.package != null) {
+    if (generation == _generation && policy.package != null) {
       _purchases = ref
           .read(playBillingProvider)
           .purchaseStream
@@ -307,7 +324,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     }
     final policy = PlayPolicy.fromJson(data);
     if (generation == _generation) {
-      if (session.isUser && data['singular_delivery'] == true) {
+      if (data['singular_delivery'] == true) {
         unawaited(_reportFirstCharge(session, generation));
       }
       _expiry?.cancel();
@@ -320,7 +337,11 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
           () {
             if (generation == _generation) {
               state = AsyncData(
-                PlayPolicy(metered: policy.metered, package: policy.package),
+                PlayPolicy(
+                  metered: policy.metered,
+                  legacyFree: policy.legacyFree,
+                  package: policy.package,
+                ),
               );
               unawaited(refresh());
             }
@@ -395,16 +416,32 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
   }
 
   Future<Map<String, dynamic>?> _displayConfig(
-    SubscriptionPageType placement,
-  ) async {
+    SubscriptionPageType placement, {
+    bool checkout = false,
+  }) async {
     final data = await _call(
       _session!,
       'GET',
-      '/google-play/catalog?placement=${placement.name}',
+      '/google-play/catalog?placement=${placement.name}&presentation=1${checkout ? '&checkout=1' : ''}',
     );
-    if (data['status'] == 'unconfigured' ||
-        data['status'] == 'not_applicable') {
-      return null;
+    if (data['status'] == 'not_applicable') return null;
+    if (data['status'] == 'unconfigured') {
+      final approved =
+          (data['products'] as List?)?.whereType<Map>() ?? const [];
+      // Show only approved Play offers. Their prices and eligibility are read from this device.
+      final plans = [
+        for (final plan in approved)
+          {
+            ...plan,
+            'label': plan['base_plan_id'] == ''
+                ? 'Lifetime'
+                : plan['base_plan_id'],
+            'is_default': false,
+          },
+      ];
+      if (plans.isEmpty) return null;
+      plans.first['is_default'] = true;
+      return {'title': 'Premium', 'plans': plans, 'fallback': true};
     }
     final config = data['config'];
     if (data['status'] != 'configured' ||
@@ -418,9 +455,9 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
   }
 
   Future<PlayCatalog> choices(SubscriptionPageType placement) async =>
-      _choicesForConfig(await _displayConfig(placement));
+      choicesForConfig(await _displayConfig(placement));
 
-  Future<PlayCatalog> _choicesForConfig(Map<String, dynamic>? config) async {
+  Future<PlayCatalog> choicesForConfig(Map<String, dynamic>? config) async {
     if (config == null) {
       return (title: 'Premium', choices: <PlayChoice>[]);
     }
@@ -437,6 +474,21 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     for (final plan in plans) {
       for (final product
           in store.productDetails.whereType<GooglePlayProductDetails>()) {
+        if (product.id == plan['product_id'] &&
+            plan['base_plan_id'] == '' &&
+            product.productDetails.productType == ProductType.inapp &&
+            product.productDetails.oneTimePurchaseOfferDetails != null) {
+          choices.add(
+            PlayChoice(
+              product,
+              null,
+              plan['label'] as String,
+              plan['is_default'] == true,
+              buyOption: plan['offer_id'] as String,
+            ),
+          );
+          continue;
+        }
         final i = product.subscriptionIndex,
             offers = product.productDetails.subscriptionOfferDetails;
         if (i == null || offers == null || i >= offers.length) continue;
@@ -461,12 +513,15 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
   }
 
   Future<bool> buy(SubscriptionPageType placement, PlayChoice selected) async {
-    final generation = _generation, session = _session!;
+    final generation = _generation, session = _session;
+    if (session == null) return false;
     final policy = await _readPolicy(session, generation);
     if (generation != _generation || policy.account == null || !policy.sales) {
       return false;
     }
-    final catalog = await choices(placement);
+    final catalog = await choicesForConfig(
+      await _displayConfig(placement, checkout: selected.buyOption != null),
+    );
     final fresh = catalog.choices
         .where(
           (c) =>
@@ -480,7 +535,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         .buyNonConsumable(
           purchaseParam: GooglePlayPurchaseParam(
             productDetails: fresh.product,
-            offerToken: fresh.offer.offerIdToken,
+            offerToken: fresh.offer?.offerIdToken,
             applicationUserName: policy.account,
           ),
         );
@@ -492,6 +547,8 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     int generation,
   ) async {
     String? status;
+    var verifiedPremium = false;
+    DioException? verificationError;
     for (final item in items) {
       if (generation != _generation) return null;
       if (item.status == PurchaseStatus.pending) {
@@ -510,11 +567,18 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
       if (token.isEmpty || item.verificationData.source != 'google_play') {
         continue;
       }
-      status = await (_inFlight[token] ??= _verify(session, token, generation)
-          .whenComplete(() {
-            if (generation == _generation) _inFlight.remove(token);
-          }));
+      try {
+        status = await (_inFlight[token] ??= _verify(session, token, generation)
+            .whenComplete(() {
+              if (generation == _generation) _inFlight.remove(token);
+            }));
+        verifiedPremium = verifiedPremium || status == 'Premium is active';
+      } on DioException catch (error) {
+        verificationError = error;
+      }
     }
+    if (verifiedPremium) return 'Premium is active';
+    if (verificationError != null) throw verificationError;
     return status;
   }
 
@@ -540,12 +604,12 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
 
   Future<String> restore({bool silent = false}) async {
     final session = _session, generation = _generation;
-    if (session == null || !session.isUser) {
-      return 'Sign in to your Android account to restore purchases';
+    if (session?.platform != AppPlatform.android) {
+      return 'Unable to sync with Google Play. Please retry.';
     }
     try {
       final owned = await ref.read(playOwnedPurchasesProvider)();
-      return await _process(session, owned, generation) ??
+      return await _process(session!, owned, generation) ??
           'No subscription found. Check your Play and app accounts.';
     } catch (e) {
       if (silent) return 'Sync pending';

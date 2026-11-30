@@ -19,9 +19,10 @@ let env: Env;
 let token: string;
 
 beforeAll(async () => {
-  db = await PGliteDatabase.create();
+  // postgres.js uses fetch_types:false on Linux and Workers, so text[] arrives as wire text.
+  db = await PGliteDatabase.create({ 1009: (wire) => wire });
   for (const migration of ["0000_business_schema", "0018_platform_account_isolation", "0019_google_play_subscriptions",
-    "0020_google_play_first_charge", "0021_google_play_notification_details"]) {
+    "0020_google_play_first_charge", "0021_google_play_notification_details", "0022_google_play_guest_owners"]) {
     await db.exec(readFileSync(new URL(`../db/postgres/migrations/${migration}.sql`, import.meta.url), "utf8"));
   }
   env = { DB: db, APP_ENVIRONMENT: "development", APPLE_IAP_PRODUCT_IDS: "ios.weekly", GOOGLE_PLAY_PACKAGE_NAME: "com.example.kando",

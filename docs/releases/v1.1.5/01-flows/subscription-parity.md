@@ -1,0 +1,53 @@
+# iOS 订阅业务与 Android 对齐
+
+2026-11-30 按当前 Flutter、Admin 和 API 源码核对。范围从首次引导、冷启动、权益入口一直到支付、恢复、订单和通知。以下 iOS 流程是实现基线，文末单列真机与商店需要验证的事项。
+
+## 用户从哪里看到订阅
+
+| 时机 | iOS 的行为 | 代码证据 |
+|---|---|---|
+| 首次引导结束、再次冷启动 | 等待权益刷新。明确免费时进入全屏订阅，Premium 进入首页。认证失败、权益未知或刷新超过 25 秒时进入首页。关闭启动付费页进入首页。 | `OnboardingGate`、`StartupSubscriptionGate`、`SubscriptionController.refreshEntitlement` |
+| Profile、各主页面的 PRO 入口 | 用户主动打开全屏 Page。保存来源，关闭回到原页。购买成功显示成功页。 | `premium_top_entry.dart`、`profile_page.dart`、`KandoSubscriptionPage` |
+| 扫描额度、建夹、Performance、扩展价格历史 | 达到限制时打开 Modal，恢复或购买的结果回到发起页重新判断权益。Page 与 Modal 各有自己的启用配置。 | `subscription_navigation.dart`、`router.dart`、`SubscriptionPaywallResult` |
+
+iOS 在 Profile 登录成功后会再次刷新权益。只有同一账号仍停留在原路由、权益明确为免费时，才打开来源为 `profile/login` 的全屏页。扫描页上的 PRO 卡也开全屏，达到扫描额度则开弹窗。依据为 [Profile 登录回调](../../../../apps/flutter-app/lib/features/profile/profile_page.dart)、[扫描页面](../../../../apps/flutter-app/lib/features/scan/scan_page.dart) 和 [启动判断](../../../../apps/flutter-app/lib/features/subscription/startup_subscription_gate.dart)。
+
+## 后台谁配置什么
+
+运营在配置列表新增或编辑，选择 Page 或 Modal，设置商品顺序、默认项、文案、按钮、试用关联、价格展示和关闭延迟。保存后在列表启用。同一位置只有一份生效配置。超级管理员可以在编辑器内将商店商品准入，并绑定 Singular 收入事件。准入决定哪些商品能参与计费，启用决定 App 在这个位置显示哪份运营配置。并发编辑按 revision 检测，重复提交按 request_id 回查原操作结果。商品与配置按业务环境和商店应用隔离。
+
+依据为 `SubscriptionConfigPage`、`createSubscriptionConfigAdminRoutes`、`readActiveConfig`、`writeMutation`。
+
+## App 展示、扣款与恢复
+
+1. Page/Modal 分别加载配置。iOS 在配置关闭、返回空或读取失败时采用本地方案。在商店暂时无价格时可以显示离线卡片，真正发起支付前重新核对商店报价。长期注册的商品可供恢复，即使当前页面没有展示它们。当前 iOS 兜底包含周订阅、年试用和 Lifetime，具体 SKU 取相应环境的注册表。
+2. 运营配置最多展示三张卡片、一个默认项。试用切换只作用于符合条件的关联商品。价格、周期及免费试用来自商店。命中试用后再显示试用条款。全屏和弹窗共享权益列表、方案卡、购买按钮、Restore、隐私与条款链接，弹窗另有关闭手势。
+3. 用户确认后发起商店交易。iOS 尝试申请 purchase challenge，支付前复验所选商品，处理 StoreKit 的 pending、取消、失败及签名交易。服务端将经核实的 Apple 购买链与会话权益关联。成功、恢复、外部权益变化都有独立反馈。个人中心可恢复，商店订阅管理由实际商店处理。
+4. Apple 通知更新交易和权益。后台以环境、准入商品、通知来源查询订单。Google 通过 Publisher 验证购买 token，按 package、基础方案和优惠匹配，RTDN 触发回查。测试与正式交易、Apple 与 Google 账号空间分别归属。合并报表按筛选条件汇总扣款及实际成功退款。收入归因以已核实的交易事实为准。
+
+依据为 `SubscriptionDisplayController`、`legacySubscriptionFallback`、`SubscriptionPage`、`purchaseDisplayProduct`、`restore-routes.ts`、`apple-notification-routes.ts`、`google-play/purchases.ts` 和 `billingOrders`。
+
+### 游客、断网和恢复的实际行为
+
+- iOS 的 `purchaseDisplayProduct` 没有注册用户判断。游客会话也能申请 challenge。业务 API 申请失败时仍可进入 StoreKit。Flutter 接收已验证的 StoreKit 2 交易后更新本地 Premium。属于主动购买、含 appAccountToken 且已有会话的凭据进入同步队列。权益入库和屏幕上的成功反馈可能发生在不同时间。[购买与验单](../../../../apps/flutter-app/lib/features/subscription/subscription_controller.dart)
+- 启动先读当前会话的已验证权益缓存，再读取 StoreKit 当前权益并应用服务端生命周期修正。验证结果为空时记为免费，有有效凭据时取最合适的 Premium 权益。异常时取仍有效的缓存，没有缓存时是 unknown。用户换账号会使旧刷新结果失效。[权益判断与缓存](../../../../apps/flutter-app/lib/features/subscription/subscription_controller.dart)
+- Restore 用当前端的长期商品注册表回查 StoreKit。找到有效凭据时立即反馈并缓存，具备会话和凭据时异步提交 Apple Restore 证明。未找到与查询失败有不同反馈。支付成功时启动页前往成功页，普通全屏来源可保留原页面，弹窗向发起方返回解锁结果。恢复成功走恢复反馈和返回路径。[结果处理](../../../../apps/flutter-app/lib/features/subscription/subscription_page.dart) · [服务端恢复](../../../../apps/workers-api/src/entitlements/restore-routes.ts)
+- iOS 试用读取实际商品的免费试用条款。`canUseTrial` 直接取 `hasFreeTrial`，代码当前关闭了账户级 eligibility 查询。后台说明与此处有差异，复验应以实际分支为准。[商店商品判断](../../../../apps/flutter-app/lib/features/subscription/subscription_store_product.dart)
+
+## Android 原实现与本次要求的差异
+
+- Android 的根路由直接进入首页，只有 iOS 经过启动权益判断。Android 的入口还要求新售开启且对应配置已发布，导致后台停用时连订阅页都看不到。
+- Android 使用单独的简版表单和 Flutter 付费页。Google 商品由商品 ID、基础方案 ID、可选优惠 ID 三项共同确定。一个商品 ID 可以有多个报价，直接用 Apple 商品 ID 或价格替换会导致错误下单。
+- 已发布的 Android 免费首版及登记的存量免费资格由服务端管理。展示兜底页和发放付费权益是两个动作。有可用 Google 报价时显示当地价格和完整阶段，待支付、取消、报价失效或验单失败时应保留正确的权益。
+
+## Android 对齐后的行为
+
+- 运营从「订阅配置 → Google Play」新增 Page 或 Modal。在 SKU 卡片选择商店商品，超级管理员可就地审批并绑定收入事件。保存草稿后回列表启用。Apple 与 Google 的配置、准入和权益按环境和应用分别保存。
+- 首次引导和冷启动共用权益判断。免费用户看到共享订阅页面，Premium、存量免费、认证失败和权益未知的用户进入首页。后台配置停用时，先读已准入的 Play 方案。商店无报价时显示 Weekly、Yearly、Lifetime 预览和价格不可用提示，用户可选择卡片、重试、恢复或关闭。结算需要真实报价与服务端销售资格。
+- 已建立 Android 游客会话即可购买与恢复。Play 验单通过后授予权益，游客注册后沿用原来的购买归属。同一商店账号下的其他 App 用户仍需通过归属核验。一次性 Lifetime 使用 Play 向旧 Billing 客户端公开的单件永久购买选项。已核实的退款撤销权益。
+- 迁移 `0022` 为购买及测试资格保留注册与游客外键，`0023` 将既有 Play 草稿与当前发布文案导入编辑器。大于三张卡的历史配置保留全部内容，运营调整到三张以内后可启用新版配置。
+- 订单筛选改用 PostgreSQL `JSONB_AGG`。Linux 驱动关闭自动类型发现时，旧 `ARRAY_AGG(text)` 返回字符串，并在国家筛选调用 `.map` 时使订单页报错。测试驱动按相同方式返回文本数组，覆盖列表、筛选、跨端汇总和导出。
+
+## 商店联调条件
+
+真实测试交易需要目标包下可售的 Play 商品和测试账号。确切商品、周期、试用和市场取当前 Google Play 目录。一次性 Lifetime 在 Apple 属于非消耗型商品，在 Google 需对应的一次性商品及验单路径。账号和商品条件具备后，验收启动、购买、恢复、到期、退款、实时通知和后台对账。

@@ -1,4 +1,4 @@
-import { PlayConfigs, PlayOrderEvents } from "./GooglePlay";
+import { PlayOrderEvents } from "./GooglePlay";
 import { playEventOptions, playNotificationEvent, playNotificationFamilies, playProcessingStates, playStoreKinds } from "./google-play-notification-status";
 import {
   Alert,
@@ -453,6 +453,7 @@ function AdminShell({ session, onLogout }: { session: AdminSession; onLogout: ()
   const leaveGuard = useRef<(() => Promise<boolean>) | null>(null);
   const registerLeaveGuard = useCallback((guard: (() => Promise<boolean>) | null) => { leaveGuard.current = guard; }, []);
   const subscriptionRequest = useMemo<SubscriptionRequest>(() => (path, init) => adminRequest(path, { ...init, token: session.accessToken }), [session.accessToken]);
+  const playConfigRequest = useMemo<SubscriptionRequest>(() => (path, init) => subscriptionRequest("/google-play/display" + path, init), [subscriptionRequest]);
   async function selectMenu(key: MenuKey) {
     if (key === selected) return;
     if (!leaveGuard.current || await leaveGuard.current()) setSelected(key);
@@ -499,7 +500,7 @@ function AdminShell({ session, onLogout }: { session: AdminSession; onLogout: ()
           {selected === "installations" && <InstallationsPage session={session} />}
           {selected === "play-notifications" && <PlayNotificationsPage key={session.adminId} session={session} />}
           {(selected === "subscription-configs" || selected === "play-configs") && <Segmented aria-label="订阅配置平台" value={selected} options={[{label:"iOS",value:"subscription-configs"},{label:"Google Play",value:"play-configs"}]} onChange={key=>void selectMenu(key as MenuKey)} />}
-          {selected === "play-configs" && <PlayConfigs registerLeaveGuard={registerLeaveGuard} accountKey={`${API_BASE}|${session.adminId}|${session.role}`} request={subscriptionRequest} superAdmin={session.role === "super_admin"} />}
+          {selected === "play-configs" && <SubscriptionConfigPage key="google-play" store="google-play" request={playConfigRequest} accountKey={`${window.location.origin}|${API_BASE}|${session.adminId}|google-play`} registerLeaveGuard={registerLeaveGuard} />}
           {selected === "billing-orders" && <BillingOrdersPage session={session} />}
           {selected === "apple-notifications" && <AppleNotificationsPage session={session} />}
           {selected === "users" && <UsersPage session={session} />}
