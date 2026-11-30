@@ -1,3 +1,4 @@
+import { planFromDisplayId } from "../google-play/catalog";
 import type { Env } from "../env";
 import { createId } from "../id";
 import { mutationLockKey } from "../db/mutation-lock";
@@ -7,7 +8,7 @@ import { errorOutcome, type Outcome } from "./model";
 import { replayOutcome } from "./store";
 
 export async function writeProductAdmission(env: Env, scope: string, adminId: string, requestId: string,
-  hash: string, product: CatalogProduct | null, eventName: string, failure: Outcome | null): Promise<Outcome> {
+  hash: string, product: CatalogProduct | null, eventName: string, failure: Outcome | null, googlePlay = false): Promise<Outcome> {
   const db = env.DB;
   const run = crypto.randomUUID();
   const at = new Date().toISOString();
@@ -21,7 +22,17 @@ export async function writeProductAdmission(env: Env, scope: string, adminId: st
       VALUES (?, ?, ?, ?, 'admit', ?, ?, ?::text::jsonb, ?) ON CONFLICT(scope, request_id) DO NOTHING`)
       .bind(scope, requestId, adminId, hash, run, failure?.status ?? null, failure ? JSON.stringify(failure.body) : null, at),
   ];
-  if (product && !failure) {
+  if (product && !failure && googlePlay) {
+    const plan = planFromDisplayId(product.product_id);
+    if (!plan) throw new Error("Invalid Play catalog key");
+    statements.push(db.prepare(`INSERT INTO google_play_product(scope, product_id, base_plan_id, offer_id, revenue_event, revision)
+      SELECT ?, ?, ?, ?, ?, 1 WHERE ${pending}
+      ON CONFLICT(scope, product_id, base_plan_id, offer_id) DO UPDATE SET revenue_event=excluded.revenue_event,
+        revision=google_play_product.revision+1`).bind(scope, plan.product_id, plan.base_plan_id, plan.offer_id, eventName, ...owner));
+    statements.push(db.prepare(`UPDATE subscription_display_mutation SET http_status=200,
+      response=jsonb_build_object('success',true,'data',jsonb_build_object('product_id',?::text,'scope',?::text))
+      WHERE scope=? AND request_id=? AND run_id=? AND http_status IS NULL`).bind(product.product_id, scope, ...owner));
+  } else if (product && !failure) {
     const id = product.product_id;
     const plan = "apple:" + id;
     statements.push(db.prepare("INSERT INTO mutation_lock(lock_key) VALUES (?) ON CONFLICT(lock_key) DO UPDATE SET lock_key = excluded.lock_key")

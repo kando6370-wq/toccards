@@ -63,14 +63,19 @@ notificationRoutes.post("/google-play/notifications", async c => {
   if (!description) return c.body(null,422);
   const {kind, payload} = description;
   const types = [1,2,3,4,5,6,7,8,9,10,11,12,13,17,18,19,20,21,22];
-  const processable = (isRecord(voided) && voided.productType === 1) || (isRecord(sub) && typeof sub.notificationType === "number" && types.includes(sub.notificationType));
-  const purchase = isRecord(sub) ? sub.purchaseToken : isRecord(voided) ? voided.purchaseToken : null;
+  const oneTime = data.oneTimeProductNotification;
+  const oneTimeToken = isRecord(oneTime) && [1,2].includes(Number(oneTime.notificationType)) ? oneTime : null;
+  const oneTimeVoid = isRecord(voided) && voided.productType === 2;
+  const admittedOneTime = (oneTimeToken || oneTimeVoid) && await env.DB.prepare(`SELECT 1 FROM google_play_product
+    WHERE scope=? AND base_plan_id='' AND (?::text IS NULL OR product_id=?) LIMIT 1`).bind(scope, oneTimeToken?.sku ?? null, oneTimeToken?.sku ?? null).first();
+  const processable = Boolean(admittedOneTime) || (isRecord(voided) && voided.productType === 1) || (isRecord(sub) && typeof sub.notificationType === "number" && types.includes(sub.notificationType));
+  const purchase = isRecord(sub) ? sub.purchaseToken : isRecord(voided) ? voided.purchaseToken : admittedOneTime ? oneTimeToken?.purchaseToken : null;
   if (processable && !tokenValid(purchase)) return c.body(null, 422);
   const source = isRecord(voided) ? voided : isRecord(review) ? review : null;
   const order = typeof source?.orderId === "string" && source.orderId.length < 256 ? source.orderId : null;
   const now = new Date().toISOString();
   await env.DB.prepare(`INSERT INTO google_play_inbox(scope,topic,message_id,kind,event_at,received_at,token_hash,token_encrypted,order_id,state,next_check_at,redacted_payload)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(scope,topic,message_id) DO NOTHING`)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?::text::jsonb) ON CONFLICT(scope,topic,message_id) DO NOTHING`)
     .bind(scope, topic, msg.messageId, kind, new Date(Number(data.eventTimeMillis)).toISOString(), now,
       tokenValid(purchase) ? await playDigest(env, scope, "token", purchase) : null,
       tokenValid(purchase) ? await sealToken(env, scope, purchase) : null, order,

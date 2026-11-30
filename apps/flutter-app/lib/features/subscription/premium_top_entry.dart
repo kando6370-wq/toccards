@@ -21,23 +21,33 @@ class PremiumPageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final heading = Text(
+      title,
+      key: Key('$source-premium-page-title'),
+      style: const TextStyle(
+        color: KandoColors.text,
+        fontFamily: 'Fraunces',
+        fontSize: 24,
+        fontWeight: FontWeight.w600,
+        height: 32 / 24,
+      ),
+    );
     return SizedBox(
       key: Key('$source-premium-page-header'),
       height: 32,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            title,
-            key: Key('$source-premium-page-title'),
-            style: const TextStyle(
-              color: KandoColors.text,
-              fontFamily: 'Fraunces',
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              height: 32 / 24,
-            ),
-          ),
+          if (Theme.of(context).platform == TargetPlatform.android)
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: heading,
+              ),
+            )
+          else
+            heading,
           PremiumTopEntry(source: source, label: 'PRO'),
         ],
       ),

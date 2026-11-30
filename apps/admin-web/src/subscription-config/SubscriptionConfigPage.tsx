@@ -15,9 +15,11 @@ import "./SubscriptionConfigPage.css";
 const { Text, Title } = Typography;
 const emptyCatalogs = (): Catalogs => ({ subscription: { status: "idle", products: [] }, non_consumable: { status: "idle", products: [] } });
 type LeaveGuard = () => Promise<boolean>;
-type Props = { request: SubscriptionRequest; accountKey: string; registerLeaveGuard: (guard: LeaveGuard | null) => void };
+type Props = { store?: "apple" | "google-play"; request: SubscriptionRequest; accountKey: string; registerLeaveGuard: (guard: LeaveGuard | null) => void };
 
-export default function SubscriptionConfigPage({ request, accountKey, registerLeaveGuard }: Props) {
+export default function SubscriptionConfigPage({ request, accountKey, registerLeaveGuard, store = "apple" }: Props) {
+  const isPlay = store === "google-play";
+  const storeName = isPlay ? "Google Play" : "Apple";
   const [modal, modalContext] = Modal.useModal();
   const coordinator = useMemo(() => new SubscriptionMutation({ request, key: "kando.subscription.pending." + accountKey,
     storage: { getItem: (key) => sessionStorage.getItem(key), setItem: (key, value) => sessionStorage.setItem(key, value), removeItem: (key) => sessionStorage.removeItem(key) },
@@ -241,14 +243,14 @@ export default function SubscriptionConfigPage({ request, accountKey, registerLe
           message={catalogs[approval.product_type].environment === "production" ? "目标：生产环境 prod" : "目标：开发环境 dev"}
           description={catalogs[approval.product_type].scope} />
         <Text strong>{approval.product_id}</Text>
-        <Text>类型：{approval.product_type === "subscription" ? "自动续期订阅" : "永久权益"}；权益：Premium；Apple 状态：{approval.state}</Text>
-        <Text>审批会注册服务端购买与展示准入，页面仍需单独启用。App 需安装支持动态商品注册表的版本；Apple 可售状态和真实购买仍需测试。</Text>
+        <Text>类型：{approval.product_type === "subscription" ? "自动续期订阅" : "永久权益"}；权益：Premium；{storeName} 状态：{approval.state}</Text>
+        <Text>审批会注册服务端购买与展示准入，页面仍需单独启用。App 需安装支持动态商品注册表的版本；{storeName} 可售状态和真实购买仍需测试。</Text>
         <Form.Item label="当前环境的 Singular 收入事件名" required validateStatus={approvalEvent && !isSingularEventName(approvalEvent) ? "error" : undefined}
           help="由数据负责人确认；最多 32 个字符，以英文字母开头，仅含英文字母、数字、下划线。">
           <Input aria-label="准入收入事件名" value={approvalEvent} maxLength={MAX_SINGULAR_EVENT_NAME_LENGTH} showCount disabled={locked} onChange={(e) => setApprovalEvent(e.target.value)} />
         </Form.Item>
         <Checkbox checked={approvalAcknowledged} disabled={locked} onChange={(e) => setApprovalAcknowledged(e.target.checked)}>
-          已核对当前环境、Premium 权益及收入事件，并确认新 SKU 在 1.0.4／1.0.5 中无法恢复的支持边界。
+          已核对当前环境、Premium 权益及收入事件，{isPlay ? "，并核对基础方案和优惠。" : "，并确认新 SKU 在 1.0.4／1.0.5 中无法恢复的支持边界。"}
         </Checkbox>
       </Space>}
     </Modal>
@@ -280,7 +282,7 @@ export default function SubscriptionConfigPage({ request, accountKey, registerLe
         <section className="subscription-form-section"><Title level={5}>试用切换设置</Title>
           <Field label="启用试用切换" path="trial_enabled" issues={issues}><Checkbox checked={editor.body.trial_enabled} onChange={(event) => updateBody((body) => ({ ...body, trial_enabled: event.target.checked }))}>为普通订阅配置关联试用</Checkbox></Field>
           {editor.body.trial_enabled && <Field label="试用开关文案" path="trial_toggle_text" issues={issues} required><Input aria-label="试用开关文案" value={editor.body.trial_toggle_text} maxLength={100} showCount onChange={(event) => updateBody((body) => ({ ...body, trial_toggle_text: event.target.value }))} /></Field>}
-          <Text type="secondary">客户端开关默认关闭。关系须同组、同周期、同等级；独立试用商品无需关联。实际资格由 Apple 确认，无资格或未知时不展示免费承诺。</Text>
+          <Text type="secondary">客户端开关默认关闭。关系须同组、同周期、同等级；独立试用商品无需关联。{isPlay ? "实际试用报价由当前 Google Play 账号决定。" : "App 按 StoreKit 返回的免费试用条款展示。"}</Text>
         </section>
         <section className="subscription-form-section"><div className="panel-heading"><Title level={5}>页面展示 SKU</Title><Button disabled={locked || editor.body.skus.length >= MAX_DISPLAY_SKUS} onClick={() => updateBody((body) => body.skus.length >= MAX_DISPLAY_SKUS ? body : { ...body, skus: [...body.skus, blankSku(createRequestId())] })}>＋ 增加 SKU</Button></div>
           <Field label="默认项与商品数量" path="skus" issues={issues}><Text type="secondary">页面展示 SKU 最少 1 个，最多 {MAX_DISPLAY_SKUS} 个，必须且只能选择一个默认项；关联试用 SKU 不占名额，独立展示的试用 SKU 计入数量。</Text></Field>
@@ -332,7 +334,7 @@ export default function SubscriptionConfigPage({ request, accountKey, registerLe
         {!!issues.length && <Alert type="error" showIcon message="请修正以下内容" description={<ul className="subscription-validation-list">{issues.map((issue, index) => <li key={issue.path + index}><a onClick={() => document.getElementById("subscription-field-" + issue.path)?.scrollIntoView({ block: "center" })}>{issue.message}</a></li>)}</ul>} />}
       </Form>
     </> : <>
-      <div className="panel-heading"><div><Title level={4}>订阅页配置</Title><Text type="secondary">订阅页与订阅大弹窗各自最多一组生效，也可全部关闭。</Text></div><Space><Button disabled={locked} loading={listState === "loading"} onClick={() => void loadList()}>刷新</Button><Button className="cyan-button" disabled={locked || listState !== "loaded"} onClick={() => { listScroll.current = panel.current?.scrollTop ?? 0; const next = newEditor(createRequestId()); baseline.current = JSON.stringify(next.body); setEditor(next); setValidationActive(false); setServerIssues([]); setOperationError(null); if (panel.current) panel.current.scrollTop = 0; }}>新增配置</Button></Space></div>
+      <div className="panel-heading"><div><Title level={4}>订阅页配置</Title><Text type="secondary">订阅页与订阅大弹窗各自最多一组生效，也可全部关闭。{isPlay && "停用时 App 显示兜底页。"}</Text></div><Space><Button disabled={locked} loading={listState === "loading"} onClick={() => void loadList()}>刷新</Button><Button className="cyan-button" disabled={locked || listState !== "loaded"} onClick={() => { listScroll.current = panel.current?.scrollTop ?? 0; const next = newEditor(createRequestId()); baseline.current = JSON.stringify(next.body); setEditor(next); setValidationActive(false); setServerIssues([]); setOperationError(null); if (panel.current) panel.current.scrollTop = 0; }}>新增配置</Button></Space></div>
       {listError && <Alert type="error" showIcon message={listError} description="保留最后确认的列表，刷新成功前不可切换生效状态。" action={<Button disabled={locked} onClick={() => void loadList()}>重试</Button>} />}
       <Table<ConfigRecord> rowKey="id" columns={columns} dataSource={list.items} loading={listState === "loading"} scroll={{ x: 1175 }} pagination={{ current: page, pageSize: 8, onChange: setPage, showSizeChanger: false }} locale={{ emptyText: listState === "error" ? "配置读取失败，请重试" : "暂无配置，点击新增配置开始" }} />
       {Object.entries(catalogs).filter(([, catalog]) => catalog.status === "error").map(([type, catalog]) => <CatalogFeedback key={type} state={catalog} type={type as ProductType} disabled={locked} reload={() => void loadCatalog(type as ProductType)} />)}
@@ -377,6 +379,7 @@ function TrialSummary({ record, products, known }: { record: ConfigRecord; produ
 }
 function serverFieldMessage(value: string): string {
   const messages: Record<string, string> = {
+    "Plan is not in the current Play catalog.": "方案不在当前应用的可售 Google Play 目录中。",
     "Product is not in the configured Apple scope or type.": "商品不在当前 App 的指定范围，或类型不匹配。",
     "Weekly reference price is not defined for this period.": "该周期不支持折算周均参考价。",
     "Trial requires a non-trial source and free-trial target in the same group, period and level.": "试用关系不满足同组、同周期、同等级及免费试用条件。",

@@ -6,6 +6,8 @@
 
 两份 HTML 放在同一目录即可离线互跳，品牌图形与样式已内嵌。原型里的金额、用户、日期、商品和交易均为演示样本。[Android App 原型](../../../../prototypes/google-play-subscription/app.html) · [Admin 原型](../../../../prototypes/google-play-subscription/admin.html)
 
+2026-11-30 的跨端实现基线见 [iOS 订阅业务与 Android 对齐](subscription-parity.md)。
+
 ## 一、项目起点和容易改错的地方
 
 | 现场证据 | 对本次设计的影响 |

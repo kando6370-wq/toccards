@@ -29,7 +29,7 @@ let fixtureResponse: ((url: string) => Response | Promise<Response> | undefined)
 beforeEach(() => { fixtureResponse = undefined; });
 beforeAll(async () => {
   db = await PGliteDatabase.create();
-  for (const name of ["0000_business_schema", "0006_mutation_lock", "0018_platform_account_isolation", "0019_google_play_subscriptions", "0020_google_play_first_charge", "0021_google_play_notification_details"]) {
+  for (const name of ["0000_business_schema", "0006_mutation_lock", "0014_subscription_display_config", "0018_platform_account_isolation", "0019_google_play_subscriptions", "0020_google_play_first_charge", "0021_google_play_notification_details", "0022_google_play_guest_owners"]) {
     await db.exec(readFileSync(new URL(`../db/postgres/migrations/${name}.sql`, import.meta.url), "utf8"));
   }
   const key = generateKeyPairSync("rsa", {modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"}).toString();
@@ -460,4 +460,71 @@ it("attributes only the first verified live charge and lets a single installatio
     await syncOrder(env,scope,"test",testOrder);
     expect(await claim(install)).toBeNull();
   } finally { delete env.GOOGLE_PLAY_SINGULAR_SDK_FROM; }
+});
+
+
+it("routes the shared Play editor through admission, draft, activation and disable without crossing application scope", async () => {
+  const { displayFixture } = await import("../subscription-config/test-fixtures");
+  const email="play-editor@example.invalid", password="editor-test-only";
+  await db.prepare("INSERT INTO admin_user(id,email,password_hash,role,status,created_at) VALUES('editor-test',?,?,'super_admin','active',?)").bind(email,await hashPassword(password),past).run();
+  const login=await app.request('/api/v1/admin/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})},env);
+  const {data}=await login.json() as {data:{access_token:string}};
+  const call=async (path:string, method='GET', body?:unknown, bindings=env) => {
+    const res=await app.request('/api/v1/admin/google-play/display/'+path,{method,headers:{Authorization:`Bearer ${data.access_token}`,'Content-Type':'application/json'},body:JSON.stringify(body)},bindings);
+    return {status:res.status,json:await res.json() as {data: {id:string; items:unknown[]; products:unknown[]}}};
+  };
+  const option={state:'ACTIVE',purchaseOptionId:'buy',buyOption:{legacyCompatible:true},regionalPricingAndAvailabilityConfigs:[{regionCode:'US',availability:'AVAILABLE'}]};
+  fixtureResponse=url=>url.includes('/oneTimeProducts?') ? Response.json({oneTimeProducts:[{packageName:env.GOOGLE_PLAY_PACKAGE_NAME,productId:'premium.lifetime',purchaseOptions:[option]}]}) : undefined;
+  const id='premium.lifetime//buy';
+  expect((await call('subscription-products?type=non_consumable')).json.data.products).toMatchObject([{product_id:id,product_type:'non_consumable',admission:{admitted:false}}]);
+  const cfg=displayFixture(); cfg.page_type='modal'; cfg.trial_enabled=false; cfg.skus=[{...cfg.skus[1],product_id:id,is_default:true}];
+  const created=await call('subscription-configs','POST',{request_id:crypto.randomUUID(),config:cfg});
+  expect(created.status).toBe(201);
+  const activate=(config_id:string|null,version:number)=>call('subscription-configs/active/modal','PUT',{request_id:crypto.randomUUID(),config_id,expected_active_revision:version,...(config_id?{expected_config_revision:1}:{})});
+  expect((await activate(created.json.data.id,0)).status).toBe(422);
+  expect((await call('subscription-products/admit','POST',{request_id:crypto.randomUUID(),expected_scope:scope,product_id:id,product_type:'non_consumable',singular_event_name:'android_lifetime',acknowledge_legacy_restore_limit:true})).status).toBe(200);
+  expect((await activate(created.json.data.id,0)).status).toBe(200);
+  const read=async()=>await (await request('google-play/catalog?placement=modal&presentation=1','new-install','android')).json();
+  expect(await read()).toMatchObject({data:{config:{display:{skus:[{product_id:id}]}}}});
+  expect((await call('subscription-configs/'+created.json.data.id,'GET',undefined,{...env,GOOGLE_PLAY_PACKAGE_NAME:'other.app'})).status).toBe(404);
+  expect((await activate(null,1)).status).toBe(200);
+  expect(await read()).toMatchObject({data:{status:'unconfigured',config:null}});
+});
+
+it("keeps guest Lifetime ownership through registration, rejects other sessions, and revokes on a Play refund",async()=>{
+  const guest='guest-parity';
+  await db.query("INSERT INTO anonymous_account(id,device_id,platform,status,created_at) VALUES($1,'guest-device','android','active',$2)",[guest,past]);
+  const session='guest-parity-session';
+  await insertPlatformSession(db,{package_name:env.GOOGLE_PLAY_PACKAGE_NAME!,version_code:224,certificate_digest:'test',verified_at:now.toISOString()},
+    "INSERT INTO session(id,owner_type,owner_id,platform,refresh_token,expires_at,created_at) VALUES(?,'anonymous',?,'android',?,?,?)",session,guest,session,future,past).run();
+  const jwt=await signAccessToken({owner_type:'anonymous',owner_id:guest,session_id:session},env.JWT_SECRET);
+  const headers={Authorization:`Bearer ${jwt}`,'Content-Type':'application/json'};
+  const policy=async()=>await (await app.request('/api/v1/entitlements/google/play',{headers},env)).json() as {data:{account_ref:string;premium:boolean}};
+  const ref=(await policy()).data.account_ref; expect(ref).toBeTruthy();
+  const receipt='lifetime-guest-token',id='lifetime.guest'; let status='PURCHASED';
+  await db.query("INSERT INTO google_play_product(scope,product_id,base_plan_id,offer_id,revenue_event) VALUES($1,$2,'','buy','guest_lifetime')",[scope,id]);
+  fixtureResponse=url=>url.includes('/subscriptionsv2/') ? new Response(null,{status:404}) : url.includes('/productsv2/') ? Response.json({kind:'androidpublisher#productPurchaseV2',purchaseStateContext:{purchaseState:status},
+    acknowledgementState:'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED',obfuscatedExternalAccountId:ref,orderId:'GPA.guest-lifetime',purchaseCompletionTime:past,
+    productLineItem:[{productId:id,productOfferDetails:{purchaseOptionId:'buy',quantity:1,refundableQuantity:status==='PURCHASED'?1:0,consumptionState:'CONSUMPTION_STATE_YET_TO_BE_CONSUMED'}}]}) : undefined;
+  const verify=()=>app.request('/api/v1/entitlements/google/verify',{method:'POST',headers:{...headers,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify({purchase_token:receipt})},env);
+  expect((await verify()).status).toBe(200);
+  expect((await policy()).data).toMatchObject({premium:true,expires_at:null});
+  await expect(syncPurchase(env,scope,receipt,owner.owner_id)).rejects.toMatchObject({code:'GOOGLE_PLAY_OWNER_CONFLICT'});
+  await db.query('UPDATE anonymous_account SET upgraded_user_id=$1 WHERE id=$2',[owner.data_space_id,guest]);
+  expect((await verify()).status).toBe(401);
+  expect(await syncPurchase(env,scope,receipt,owner.owner_id)).toMatchObject({premium:true,expires_at:null});
+  status='CANCELLED';
+  expect(await syncPurchase(env,scope,receipt)).toMatchObject({state:'REVOKED',premium:false});
+});
+
+
+it('imports old Play drafts and their distinct published versions without publishing the draft',async()=>{
+  const oldScope='development:google_play:legacy.example';
+  const draft={title:'Updated draft',plans:[{product_id:'premium',base_plan_id:'monthly',offer_id:'',label:'Monthly',is_default:true}]};
+  await db.query("INSERT INTO google_play_display(scope,placement,draft,published,revision) VALUES($1,'page',$2::jsonb,$3::jsonb,7)",
+    [oldScope,JSON.stringify(JSON.stringify(draft)),JSON.stringify({...draft,title:'Current public copy'})]);
+  await db.exec(readFileSync(new URL('../db/postgres/migrations/0023_google_play_display_import.sql',import.meta.url),'utf8'));
+  const {rows}=await db.query(`SELECT c.body->>'name' AS name,c.body->'skus'->0->>'product_id' AS sku,a.config_id IS NOT NULL AS enabled
+    FROM subscription_display_config c LEFT JOIN subscription_display_active a ON a.config_id=c.id WHERE c.scope=$1 ORDER BY name`,[oldScope]);
+  expect(rows).toEqual([{name:'Current public copy',sku:'premium/monthly/',enabled:true},{name:'Updated draft',sku:'premium/monthly/',enabled:false}]);
 });

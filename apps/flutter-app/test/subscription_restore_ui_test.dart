@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kando_app/app/theme.dart';
+import 'package:kando_app/shared/platform/app_commercial_policy.dart';
 import 'package:kando_app/features/profile/profile_actions.dart';
 import 'package:kando_app/features/subscription/apple_current_entitlements.dart';
 import 'package:kando_app/features/subscription/subscription_controller.dart';
@@ -2421,58 +2422,6 @@ void main() {
     }
   });
 
-  testWidgets('Android full page keeps the existing SKU presentation', (
-    tester,
-  ) async {
-    final host = _RestoreTestHost();
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    try {
-      await tester.pumpWidget(host.app);
-      await tester.pumpAndSettle();
-      host.router.push('/subscription');
-      await tester.pumpAndSettle();
-      await tester.drag(
-        find.byType(CustomScrollView).last,
-        const Offset(0, -120),
-      );
-      await tester.pumpAndSettle();
-
-      final weeklySurface = find.byKey(
-        const Key('subscription-plan-weekly-surface'),
-      );
-      final yearlySurface = find.byKey(
-        const Key('subscription-plan-yearly-surface'),
-      );
-      final lifetimeSurface = find.byKey(
-        const Key('subscription-plan-lifetime-surface'),
-      );
-      for (final surface in [weeklySurface, yearlySurface, lifetimeSurface]) {
-        expect(tester.widget<AnimatedContainer>(surface), isNotNull);
-        expect(tester.getSize(surface).height, 76);
-      }
-      expect(
-        tester.getRect(yearlySurface).top -
-            tester.getRect(weeklySurface).bottom,
-        12,
-      );
-      expect(
-        tester.getRect(lifetimeSurface).top -
-            tester.getRect(yearlySurface).bottom,
-        12,
-      );
-      expect(
-        find.byKey(const Key('subscription-plan-yearly-selected-overlay')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const Key('subscription-plan-yearly-badge-blur')),
-        findsNothing,
-      );
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
-
   testWidgets(
     'iOS configured sheet freezes selection and hands off the exact chosen product during purchase',
     (tester) async {
@@ -2834,6 +2783,10 @@ class _RestoreTestHost {
     );
     app = ProviderScope(
       overrides: [
+        // This host supplies the Apple gateway, including the legacy desktop rendering path.
+        appCommercialPolicyProvider.overrideWithValue(
+          const AppCommercialPolicy(isAndroidFreeLaunch: false),
+        ),
         subscriptionControllerProvider.overrideWith(() => this.controller),
         subscriptionDisplayFactoryProvider.overrideWithValue((type) {
           final configuration = useNewFallback

@@ -14,7 +14,8 @@ import 'package:kando_app/app/router.dart';
 import 'package:kando_app/app/theme.dart';
 import 'package:kando_app/features/profile/profile_page.dart';
 import 'package:kando_app/features/scan/scan_permissions.dart';
-import 'package:kando_app/features/subscription/google_play_page.dart';
+import 'package:kando_app/features/subscription/subscription_page.dart';
+import 'package:kando_app/features/subscription/startup_subscription_gate.dart';
 import 'package:kando_app/features/subscription/scan_quota_controller.dart';
 import 'package:kando_app/features/auth/auth_controller.dart';
 import 'package:kando_app/features/auth/auth_models.dart';
@@ -23,7 +24,6 @@ import 'package:kando_app/features/subscription/subscription_display_config.dart
 import 'package:kando_app/features/subscription/subscription_navigation.dart';
 import 'package:kando_app/features/subscription/subscription_revenue_reporter.dart';
 import 'package:kando_app/shared/platform/app_commercial_policy.dart';
-import 'package:kando_app/shared/ui/toast.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'support/in_memory_auth_storage.dart';
 
@@ -273,7 +273,14 @@ void main() {
     ),
   );
 
+  void usePhoneScreen(WidgetTester tester) {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(430, 932);
+    addTearDown(tester.view.reset);
+  }
+
   Future<GoRouter> openProfile(WidgetTester tester) async {
+    usePhoneScreen(tester);
     final router = container.read(appRouterProvider)..go('/profile');
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -291,153 +298,166 @@ void main() {
   for (final page in [false, true]) {
     for (final modal in [false, true]) {
       testWidgets(
-        'Play entries use their own placement: page=$page modal=$modal',
+        'Free users can open both placements even without a published configuration: page=$page modal=$modal',
         (tester) async {
           server.pagePublished = page;
           server.modalPublished = modal;
           final router = await openProfile(tester);
-          final viewPlans = find.text('View Premium plans');
-          expect(viewPlans, page ? findsOneWidget : findsNothing);
+          await tester.tap(find.byKey(const Key('profile-premium-top-entry')));
+          await tester.pumpAndSettle();
           expect(
-            find.byKey(const Key('profile-premium-top-entry')),
-            page ? findsOneWidget : findsNothing,
+            tester
+                .widget<SubscriptionPage>(find.byType(SubscriptionPage))
+                .sheet,
+            isFalse,
           );
-          expect(find.text('Restore purchases'), findsOneWidget);
-          expect(find.text('Manage in Google Play'), findsOneWidget);
-          if (page) {
-            await tester.ensureVisible(viewPlans);
-            await tester.tap(viewPlans);
-            await tester.pumpAndSettle();
-            expect(
-              tester.widget<GooglePlayPage>(find.byType(GooglePlayPage)).sheet,
-              isFalse,
-            );
-            expect(find.text('Monthly'), findsOneWidget);
-            router.pop();
-            await tester.pumpAndSettle();
-          }
+          expect(find.text('Choose Your Plan'), findsOneWidget);
+          expect(find.text('Monthly'), page ? findsOneWidget : findsNothing);
+          if (!page) expect(find.text('Yearly'), findsOneWidget);
           router.go('/scan');
           await tester.pumpAndSettle();
-          expect(find.text('0 scans remaining'), findsOneWidget);
-          expect(
-            find.text('Tap to get unlimited scans'),
-            page ? findsOneWidget : findsNothing,
-          );
           await tester.tap(find.byTooltip('Take Photo'));
           await tester.pumpAndSettle();
-          if (modal) {
-            expect(
-              tester.widget<GooglePlayPage>(find.byType(GooglePlayPage)).sheet,
-              isTrue,
-            );
-            expect(find.text('Monthly'), findsOneWidget);
-          } else {
-            expect(find.byType(GooglePlayPage), findsNothing);
-            expect(find.text('0 scans remaining'), findsOneWidget);
-          }
-          if (!page && !modal) {
-            router.go('/profile');
-            await tester.pumpAndSettle();
-            owned = [purchase(PurchaseStatus.restored)];
-            final restore = find.text('Restore purchases');
-            await tester.ensureVisible(restore);
-            await tester.tap(restore);
-            await tester.pumpAndSettle();
-            expect(server.verifications, 1);
-            expect(container.read(playPolicyProvider).current?.premium, isTrue);
-          }
-          await tester.pump(kandoTopToastDuration);
+          expect(
+            tester
+                .widget<SubscriptionPage>(find.byType(SubscriptionPage))
+                .sheet,
+            isTrue,
+          );
+          expect(find.text('Monthly'), modal ? findsOneWidget : findsNothing);
+          if (!modal) expect(find.text('Yearly'), findsOneWidget);
         },
         variant: TargetPlatformVariant.only(TargetPlatform.android),
       );
     }
   }
   testWidgets(
-    'a stale Page link and a failed Modal lookup keep the user in place and can recover',
+    'an unavailable Play service still leaves a closable full paywall with Restore and a retry',
     (tester) async {
+      server.unavailablePlacement = 'page';
       final router = await openProfile(tester);
-      expect(find.text('View Premium plans'), findsOneWidget);
-      server.pagePublished = false;
-      await tester.tap(find.byKey(const Key('profile-premium-top-entry')));
-      await tester.pumpAndSettle();
-      expect(find.byType(ProfilePage), findsOneWidget);
-      expect(find.text('View Premium plans'), findsNothing);
-      expect(find.byType(GooglePlayPage), findsNothing);
-
-      server.pagePublished = true;
-      await tester
-          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
-          .onRefresh();
-      await tester.pumpAndSettle();
-      expect(find.text('View Premium plans'), findsOneWidget);
       router.go('/subscription');
       await tester.pumpAndSettle();
-      expect(find.text('Monthly'), findsOneWidget);
-      server.pagePublished = false;
-      final checkout = find.text('Continue with Google Play');
-      await tester.ensureVisible(checkout);
-      await tester.tap(checkout);
-      await tester.pumpAndSettle();
-      expect(billing.launched, isNull);
-      expect(checkout, findsNothing);
-      expect(find.text('Restore purchases'), findsOneWidget);
-      // A direct link cannot reopen a placement once operations stop it.
+      expect(find.text('Choose Your Plan'), findsOneWidget);
+      expect(find.text('Restore'), findsOneWidget);
+      expect(
+        find.byKey(const Key('subscription-products-retry')),
+        findsOneWidget,
+      );
       router.go('/profile');
       await tester.pumpAndSettle();
-      router.go('/subscription');
-      await tester.pumpAndSettle();
       expect(find.byType(ProfilePage), findsOneWidget);
-
-      server.unavailablePlacement = 'modal';
-      router.go('/scan');
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Take Photo'));
-      await tester.pumpAndSettle();
-      expect(find.text(genericFailureToastText), findsOneWidget);
-      expect(find.text('0 scans remaining'), findsOneWidget);
-      expect(find.byType(GooglePlayPage), findsNothing);
-      server.unavailablePlacement = null;
-      await tester.tap(find.byTooltip('Take Photo'));
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<GooglePlayPage>(find.byType(GooglePlayPage)).sheet,
-        isTrue,
-      );
-      expect(find.text('Monthly'), findsOneWidget);
-      await tester.pump(kandoTopToastDuration);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(
-    'the sales switch blocks both published placements while Profile still offers restore',
+    'turning off sales preserves restore, the shared design and verified access, while disabling checkout',
     (tester) async {
       server.sales = false;
       final router = await openProfile(tester);
-      expect(find.text('View Premium plans'), findsNothing);
-      expect(find.text('Restore purchases'), findsOneWidget);
+      expect(find.text('Restore'), findsOneWidget);
       router.go('/subscription?presentation=sheet');
       await tester.pumpAndSettle();
-      expect(find.byType(ProfilePage), findsOneWidget);
-      expect(server.catalogs, isEmpty);
+      expect(find.text('Choose Your Plan'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const Key('subscription-purchase-button')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(billing.launched, isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'Android loads a full fallback on cold start, while an already premium account goes home',
+    (tester) async {
+      usePhoneScreen(tester);
+      server.pagePublished = false;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: StartupSubscriptionGate(
+              source: 'cold_start',
+              home: Text('Home ready'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Choose Your Plan'), findsOneWidget);
+      expect(find.text('Yearly'), findsOneWidget);
+      expect(find.text('Weekly'), findsOneWidget);
+      expect(find.text('Lifetime'), findsOneWidget);
+      expect(find.text('Price unavailable'), findsNWidgets(3));
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const Key('subscription-purchase-button')),
+            )
+            .onPressed,
+        isNull,
+      );
+      final weekly = find.byKey(
+        const Key('subscription-offline-product-preview:weekly'),
+      );
+      await tester.ensureVisible(weekly);
+      await tester.tap(weekly);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Semantics>(
+              find.ancestor(of: weekly, matching: find.byType(Semantics)).first,
+            )
+            .properties
+            .selected,
+        isTrue,
+      );
+      final retry = find.byKey(const Key('subscription-products-retry'));
+      await tester.ensureVisible(retry);
+      server.pagePublished = true;
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(find.text('Monthly'), findsOneWidget);
+      expect(billing.launched, isNull);
+      await tester.pumpWidget(const SizedBox());
+      server.premium = true;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: StartupSubscriptionGate(
+              source: 'cold_start',
+              home: Text('Home ready'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Home ready'), findsOneWidget);
+      expect(find.byType(SubscriptionPage), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   test(
-    'a new Android account cannot inherit a published entry while its policy is loading',
+    'switching accounts hides the prior offer until the next account resolves its own policy',
     () async {
       await controller();
       container.listen(subscriptionPageEntryVisibleProvider, (_, _) {});
       final page = playDisplayConfigProvider(SubscriptionPageType.page);
       await container.read(page.future);
-      expect(container.read(subscriptionPageEntryVisibleProvider), isTrue);
       server.pagePublished = false;
       (container.read(authControllerProvider.notifier) as _Auth).use('second');
       expect(container.read(subscriptionPageEntryVisibleProvider), isFalse);
       server.secondOwner.complete();
-      await container.read(page.future);
-      expect(container.read(subscriptionPageEntryVisibleProvider), isFalse);
+      expect(await container.read(page.future), isNull);
+      expect(container.read(subscriptionPageEntryVisibleProvider), isTrue);
     },
   );
 
