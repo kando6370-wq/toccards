@@ -1,4 +1,4 @@
-import { PlayConfigs, PlayOrders } from "./GooglePlay";
+import { PlayConfigs, PlayOrderEvents } from "./GooglePlay";
 import { playEventOptions, playNotificationEvent, playNotificationFamilies, playProcessingStates, playStoreKinds } from "./google-play-notification-status";
 import {
   Alert,
@@ -40,7 +40,7 @@ import {
 } from "./installation-analytics";
 
 type AdminRole = "super_admin" | "operator";
-type MenuKey = "play-orders" | "play-notifications" | "play-configs" | "installations" | "billing-orders" | "apple-notifications" | "users" | "feedbacks" | "scans" | "permissions" | "app-versions" | "subscription-configs";
+type MenuKey = "play-notifications" | "play-configs" | "installations" | "billing-orders" | "apple-notifications" | "users" | "feedbacks" | "scans" | "permissions" | "app-versions" | "subscription-configs";
 type FeedbackStatus = "pending" | "processed" | "ignored";
 type PermissionStatus = "active" | "disabled";
 type AppVersionStatus = "enabled" | "disabled";
@@ -86,15 +86,16 @@ type InstallationRow = {
 };
 
 type BillingTransactionRow = {
-  id: string; uid: string; order_id: string; country: string | null;
-  install_time: string | null; order_time: string; sku: string; order_status: string | null;
-  subscription_status: string;
+  id: string; uid: string | null; platform: "iOS" | "Android"; order_id: string; country: string | null;
+  install_time: string | null; order_time: string | null; sku: string | null; order_status: string | null;
+  subscription_status: string | null;
   auto_renew: number | null; environment: string; amount_micros: number | null;
   currency: string | null; amount_usd_micros: number | null;
-  charge_count: number | null;
+  refunded_amount_usd_micros: number | null; charge_count: number | null;
 };
 
 type BillingOrdersResponse = PagedResponse<BillingTransactionRow> & {
+  google_play_configured: boolean;
   summary: {
     amount_usd_micros: number | null;
     refunded_amount_usd_micros: number | null;
@@ -103,7 +104,7 @@ type BillingOrdersResponse = PagedResponse<BillingTransactionRow> & {
   };
 };
 
-type BillingOptions = { countries: string[]; skus: string[] };
+type BillingOptions = { countries: string[]; skus: string[]; google_play_configured: boolean };
 
 type AppleNotificationRow = {
   id: string; detail_id: string; notification_type: string | null; subtype: string | null;
@@ -216,8 +217,7 @@ const menuGroups: Array<{ title: string; items: Array<{ key: MenuKey; label: str
     { key: "installations", label: "安装统计" },
     { key: "billing-orders", label: "订单统计" },
     { key: "apple-notifications", label: "苹果通知消息" },
-    { key: "play-notifications", label: "Google Play 通知消息" },
-    { key: "play-orders", label: "Google Play 订单统计" },
+    { key: "play-notifications", label: "谷歌通知消息" },
   ] },
   {
     title: "用户管理",
@@ -234,10 +234,9 @@ const menuGroups: Array<{ title: string; items: Array<{ key: MenuKey; label: str
 
 const pageMeta: Record<MenuKey, { title: string; description: string }> = {
   installations: { title: "安装分析", description: "查看各国家与平台安装趋势及明细数据。" },
-  "play-orders": {title:"Google Play 订单统计", description:"按 UTC 扣款和成功退款事件查询 Android 订单。"},
-  "play-notifications": {title:"Google Play 通知消息",description:"查询 Google Play 商店事件、通知处理结果与脱敏内容。"},
+  "play-notifications": {title:"谷歌通知消息",description:"查询 Google Play 商店事件、通知处理结果与脱敏内容。"},
   "play-configs": {title:"Google Play 订阅配置",description:"审批基础方案和优惠，管理订阅页与弹窗。"},
-  "billing-orders": { title: "订单统计", description: "查询并查看用户订阅、续期、试用及 Lifetime 购买记录。" },
+  "billing-orders": { title: "订单统计", description: "统一查询 iOS 和 Android 的订阅、续期、试用及 Lifetime 购买记录。" },
   "apple-notifications": { title: "苹果通知消息", description: "查询并查看 Apple App Store Server Notifications V2 订阅通知消息及完整通知内容，用于排查掉单、订单状态异常等问题。" },
   users: { title: "用户列表", description: "查看 App 用户的基础信息、登录身份和首次安装时间。" },
   feedbacks: { title: "用户反馈", description: "查看用户提交的反馈内容，并标记处理状态。" },
@@ -463,7 +462,7 @@ function AdminShell({ session, onLogout }: { session: AdminSession; onLogout: ()
   }
 
   return (
-    <Layout className={selected === "subscription-configs" ? "admin-layout subscription-config-layout" : "admin-layout"}>
+    <Layout className={(selected === "subscription-configs" || selected === "play-configs") ? "admin-layout subscription-config-layout" : "admin-layout"}>
       <Sider width={186} breakpoint="lg" collapsedWidth={0} className="admin-sider">
         <div className="sidebar-brand">
           <strong>TCG Admin</strong>
@@ -499,9 +498,8 @@ function AdminShell({ session, onLogout }: { session: AdminSession; onLogout: ()
           </div>
           {selected === "installations" && <InstallationsPage session={session} />}
           {selected === "play-notifications" && <PlayNotificationsPage key={session.adminId} session={session} />}
-          {selected === "play-orders" && <PlayOrders accountKey={`${API_BASE}|${session.adminId}|${session.role}`} request={subscriptionRequest} superAdmin={session.role === "super_admin"} download={path=>downloadAdminFile(path,session,"google-play-orders.xlsx")} />}
           {(selected === "subscription-configs" || selected === "play-configs") && <Segmented aria-label="订阅配置平台" value={selected} options={[{label:"iOS",value:"subscription-configs"},{label:"Google Play",value:"play-configs"}]} onChange={key=>void selectMenu(key as MenuKey)} />}
-          {selected === "play-configs" && <PlayConfigs accountKey={`${API_BASE}|${session.adminId}|${session.role}`} request={subscriptionRequest} superAdmin={session.role === "super_admin"} />}
+          {selected === "play-configs" && <PlayConfigs registerLeaveGuard={registerLeaveGuard} accountKey={`${API_BASE}|${session.adminId}|${session.role}`} request={subscriptionRequest} superAdmin={session.role === "super_admin"} />}
           {selected === "billing-orders" && <BillingOrdersPage session={session} />}
           {selected === "apple-notifications" && <AppleNotificationsPage session={session} />}
           {selected === "users" && <UsersPage session={session} />}
@@ -595,16 +593,27 @@ function InstallationsPage({ session }: { session: AdminSession }) {
   );
 }
 
+const DEFAULT_ORDER_FILTERS = { environment: "Production" };
+const ORDER_DATE_FORMAT = "YYYY-MM-DD HH:mm:ss";
+
+function utcPickerValue(value: string, milliseconds = "000") {
+  return value ? `${value.replace(" ", "T")}.${milliseconds}Z` : "";
+}
+
 function BillingOrdersPage({ session }: { session: AdminSession }) {
   const [page, setPage] = useState(1);
   const [dateKey, setDateKey] = useState(0);
-  const [draft, setDraft] = useState<Record<string, string>>({ environment: DEFAULT_BILLING_ENVIRONMENT });
-  const [filters, setFilters] = useState<Record<string, string>>({ environment: DEFAULT_BILLING_ENVIRONMENT });
+  const [draft, setDraft] = useState<Record<string, string>>(DEFAULT_ORDER_FILTERS);
+  const [filters, setFilters] = useState<Record<string, string>>(DEFAULT_ORDER_FILTERS);
   const [exporting, setExporting] = useState(false);
-  const path = useMemo(() => queryPath("/billing/transactions", page, filters), [filters, page]);
-  const { data, loading, reload, error } = useAdminData<BillingOrdersResponse>(path, session);
+  const [detail, setDetail] = useState<BillingTransactionRow | null>(null);
+  const [reconcile, setReconcile] = useState<{ orderId: string; reason: string } | null>(null);
+  const [reconciling, setReconciling] = useState(false);
+  const base = "/billing/orders";
+  const { data, loading, reload, error } = useAdminData<BillingOrdersResponse>(queryPath(base, page, filters), session);
+  const { data: options, loading: optionsLoading, reload: reloadOptions, error: optionsError } = useAdminData<BillingOptions>(
+    `${base}/options?${filterParams({ platform: draft.platform ?? "" })}`, session);
   const summary = loading || error ? undefined : data?.summary;
-  const { data: options } = useAdminData<BillingOptions>("/billing/transactions/options", session);
   useEffect(() => {
     if (loading || !data) return;
     const lastPage = Math.max(1, Math.ceil(data.total / data.page_size));
@@ -612,6 +621,7 @@ function BillingOrdersPage({ session }: { session: AdminSession }) {
   }, [data, loading, page]);
   const countryOptions = (options?.countries ?? []).map((value) => ({ value, label: countryName(value) }));
   const skuOptions = (options?.skus ?? []).map((value) => ({ value, label: value }));
+  function refresh() { reload(); reloadOptions(); }
   function applyFilters() {
     const nextFilters = { ...draft, uid: draft.uid?.trim() ?? "", order_id: draft.order_id?.trim() ?? "" };
     setDraft(nextFilters);
@@ -621,11 +631,27 @@ function BillingOrdersPage({ session }: { session: AdminSession }) {
   async function exportOrders() {
     setExporting(true);
     try {
-      await downloadAdminFile(`/billing/transactions/export?${filterParams(filters)}`, session, "billing-orders.xlsx");
+      await downloadAdminFile(`${base}/export?${filterParams(filters)}`, session, "billing-orders.xlsx");
     } catch (requestError) {
       message.error(errorMessage(requestError));
     } finally {
       setExporting(false);
+    }
+  }
+  async function reconcileOrder() {
+    if (!reconcile?.orderId.trim() || !reconcile.reason.trim() || reconciling) return;
+    setReconciling(true);
+    try {
+      await mutate(session, "/google-play/orders/reconcile", { method: "POST", body: {
+        order_id: reconcile.orderId.trim(), reason: reconcile.reason.trim(), request_id: createRequestId(),
+      } });
+      setReconcile(null);
+      refresh();
+      message.success("已回查 Play 订单");
+    } catch (requestError) {
+      message.error(errorMessage(requestError));
+    } finally {
+      setReconciling(false);
     }
   }
   const billingValue = (value: unknown) => value === null || value === undefined || value === "" ? "--" : String(value);
@@ -633,10 +659,12 @@ function BillingOrdersPage({ session }: { session: AdminSession }) {
   const billingAmount = (value: number | null, currency: string | null) => value === null || !currency ? "--" : formatMicros(value, currency);
   const columns: ColumnsType<BillingTransactionRow> = [
     { title: "UID", dataIndex: "uid", width: 120, render: billingValue },
-    { title: "订单 ID", dataIndex: "order_id", width: 190, ellipsis: true },
+    { title: "平台", dataIndex: "platform", width: 95, render: (value) => <Tag>{value}</Tag> },
+    { title: "订单 ID", dataIndex: "order_id", width: 255, ellipsis: true, render: (value, row) => row.platform === "Android"
+      ? <Button type="link" className="billing-order-link" onClick={() => setDetail(row)}>{value}</Button> : value },
     { title: "国家/地区", dataIndex: "country", width: 95, render: (value) => value ? countryName(value) : "--" },
     { title: "安装时间（UTC+0）", dataIndex: "install_time", width: 170, render: billingUtcTime },
-    { title: "订单时间（UTC+0）", dataIndex: "order_time", width: 170, render: formatUtcTime },
+    { title: "订单时间（UTC+0）", dataIndex: "order_time", width: 170, render: billingUtcTime },
     { title: "SKU", dataIndex: "sku", width: 180, ellipsis: true },
     { title: "订单状态", dataIndex: "order_status", width: 135, render: billingOrderStatusTag },
     { title: "当前订阅状态", dataIndex: "subscription_status", width: 130, render: billingSubscriptionStatusTag },
@@ -644,23 +672,28 @@ function BillingOrdersPage({ session }: { session: AdminSession }) {
     { title: "环境", dataIndex: "environment", width: 100, render: billingEnvironmentLabel },
     { title: "原始金额", width: 110, render: (_, row) => billingAmount(row.amount_micros, row.currency) },
     { title: "金额（USD）", width: 110, render: (_, row) => billingAmount(row.amount_usd_micros, "USD") },
+    { title: "退款金额（USD）", width: 135, render: (_, row) => billingAmount(row.refunded_amount_usd_micros, "USD") },
     { title: "扣款次数", dataIndex: "charge_count", width: 90, render: billingValue },
   ];
-  return <PagePanel error={error ? "订单数据加载失败，请稍后重试" : null} onRefresh={reload} refreshing={loading} showRefresh={false}>
-    <section className="scans-filter-panel">
+  return <PagePanel error={error ? `订单数据加载失败（${error}）` : optionsError ? `筛选选项加载失败（${optionsError}）` : null} onRefresh={refresh} refreshing={loading || optionsLoading} showRefresh={false}>
+    {data?.google_play_configured === false && !filters.platform && <Alert type="info" showIcon message="当前环境仅配置了 iOS 订单来源" />}
+    <form className="scans-filter-panel" onSubmit={(event) => { event.preventDefault(); applyFilters(); }}>
       <ScanFilterField label="UID"><Input value={draft.uid ?? ""} placeholder="请输入用户 ID。" onChange={(e) => setDraft({ ...draft, uid: e.target.value })} /></ScanFilterField>
       <ScanFilterField label="订单 ID"><Input value={draft.order_id ?? ""} placeholder="请输入订单 ID。" onChange={(e) => setDraft({ ...draft, order_id: e.target.value })} /></ScanFilterField>
+      <ScanFilterField label="平台"><Select allowClear placeholder="全部" aria-label="平台" value={draft.platform || undefined}
+        options={[{ value: "iOS", label: "iOS" }, { value: "Android", label: "Android" }]}
+        onChange={(value) => setDraft({ ...draft, platform: value ?? "", country: "", sku: "" })} /></ScanFilterField>
       <ScanFilterField label="国家/地区"><Select showSearch mode="multiple" placeholder="全部" value={csvValues(draft.country)} options={countryOptions} onChange={(v) => setDraft({ ...draft, country: v.join(",") })} /></ScanFilterField>
       <ScanFilterField label="SKU"><Select showSearch mode="multiple" placeholder="全部" value={csvValues(draft.sku)} options={skuOptions} onChange={(v) => setDraft({ ...draft, sku: v.join(",") })} /></ScanFilterField>
       <ScanFilterField label="订单状态"><Select mode="multiple" placeholder="全部" value={csvValues(draft.status)} options={billingStatusOptions} onChange={(v) => setDraft({ ...draft, status: v.join(",") })} /></ScanFilterField>
       <ScanFilterField label="当前订阅状态"><Select mode="multiple" placeholder="全部" value={csvValues(draft.subscription_status)} options={billingSubscriptionStatusOptions} onChange={(v) => setDraft({ ...draft, subscription_status: v.join(",") })} /></ScanFilterField>
-      <ScanFilterField label="安装时间（UTC+0）"><DatePicker.RangePicker key={`install-${dateKey}`} format="YYYY-MM-DD" onChange={(_, v) => setDraft({ ...draft, install_from: v[0], install_to: v[1] })} /></ScanFilterField>
-      <ScanFilterField label="订单时间（UTC+0）"><DatePicker.RangePicker key={`purchase-${dateKey}`} format="YYYY-MM-DD" onChange={(_, v) => setDraft({ ...draft, purchase_from: v[0], purchase_to: v[1] })} /></ScanFilterField>
+      <ScanFilterField label="安装时间（UTC+0）"><DatePicker.RangePicker key={`install-${dateKey}`} showTime allowEmpty={[true, true]} format={ORDER_DATE_FORMAT} onChange={(_, v) => setDraft({ ...draft, install_from: utcPickerValue(v[0]), install_to: utcPickerValue(v[1], "999") })} /></ScanFilterField>
+      <ScanFilterField label="订单时间（UTC+0）"><DatePicker.RangePicker key={`purchase-${dateKey}`} showTime allowEmpty={[true, true]} format={ORDER_DATE_FORMAT} onChange={(_, v) => setDraft({ ...draft, purchase_from: utcPickerValue(v[0]), purchase_to: utcPickerValue(v[1], "999") })} /></ScanFilterField>
       <ScanFilterField label="自动续期"><Select allowClear placeholder="全部" value={draft.auto_renew || undefined} options={[{ value: "true", label: "是" }, { value: "false", label: "否" }]} onChange={(v) => setDraft({ ...draft, auto_renew: v ?? "" })} /></ScanFilterField>
       <ScanFilterField label="环境"><Select allowClear placeholder="全部" value={draft.environment || undefined} options={billingEnvironmentOptions} onChange={(v) => setDraft({ ...draft, environment: v ?? "" })} /></ScanFilterField>
       <ScanFilterField label="扣款次数"><Select allowClear placeholder="全部" value={draft.charge_count || undefined} options={billingChargeCountOptions} onChange={(v) => setDraft({ ...draft, charge_count: v ?? "" })} /></ScanFilterField>
-      <div className="scans-filter-actions"><Button disabled={loading} onClick={() => { setDraft({ environment: DEFAULT_BILLING_ENVIRONMENT }); setFilters({ environment: DEFAULT_BILLING_ENVIRONMENT }); setPage(1); setDateKey((v) => v + 1); }}>重置</Button><Button className="cyan-button" disabled={loading} loading={loading} onClick={applyFilters}>查询</Button></div>
-    </section>
+      <div className="scans-filter-actions"><Button disabled={loading} onClick={() => { setDraft(DEFAULT_ORDER_FILTERS); setFilters(DEFAULT_ORDER_FILTERS); setPage(1); setDateKey((v) => v + 1); }}>重置</Button><Button className="cyan-button" disabled={loading} loading={loading} htmlType="submit">查询</Button></div>
+    </form>
     <section aria-label="筛选结果汇总">
       <div className="stats-row">
         <div className="metric-box">
@@ -671,20 +704,33 @@ function BillingOrdersPage({ session }: { session: AdminSession }) {
         <div className="metric-box">
           <Text>订单金额合计（USD）</Text>
           <strong>{summary ? billingAmount(summary.amount_usd_micros, "USD") : "--"}</strong>
-          <Text type="secondary">不含已退款订单</Text>
-          {!!summary?.missing_amount_count && <Text type="warning">有 {summary.missing_amount_count} 笔订单缺少 USD 金额，未计入合计</Text>}
+          <Text type="secondary">扣除实际退款后的有效金额</Text>
+          {!!summary?.missing_amount_count && <Text type="warning">有 {summary.missing_amount_count} 笔订单的 USD 净额待对账</Text>}
         </div>
         <div className="metric-box">
           <Text>退款金额合计（USD）</Text>
           <strong>{summary ? billingAmount(summary.refunded_amount_usd_micros, "USD") : "--"}</strong>
-          <Text type="secondary">仅统计已退款订单</Text>
-          {!!summary?.missing_refunded_amount_count && <Text type="warning">有 {summary.missing_refunded_amount_count} 笔退款订单缺少 USD 金额，未计入合计</Text>}
+          <Text type="secondary">仅统计实际成功退款金额</Text>
+          {!!summary?.missing_refunded_amount_count && <Text type="warning">有 {summary.missing_refunded_amount_count} 笔订单的 USD 退款待对账</Text>}
         </div>
       </div>
     </section>
-    <section className="scans-table-panel"><div className="billing-table-actions"><Title level={4}>订单列表</Title><Space><Button disabled={loading} loading={loading} onClick={reload}>刷新</Button><Button disabled={!data?.total || loading || exporting} loading={exporting} onClick={exportOrders}>导出</Button></Space></div><Table rowKey="id" columns={columns} dataSource={data?.items ?? []} loading={loading} locale={{ emptyText: "暂无符合条件的订单" }} pagination={false} scroll={{ x: 1650 }} />
+    <section className="scans-table-panel"><div className="billing-table-actions"><Title level={4}>订单列表</Title><Space wrap>{session.role === "super_admin" && options?.google_play_configured && draft.platform !== "iOS" &&
+      <Button onClick={() => setReconcile({ orderId: draft.order_id?.trim() ?? "", reason: "" })}>按报告订单号补账</Button>}
+      <Button disabled={loading || optionsLoading} loading={loading || optionsLoading} onClick={refresh}>刷新</Button><Button disabled={!data?.total || loading || !!error || exporting} loading={exporting} onClick={exportOrders}>导出</Button></Space></div><Table rowKey={(row) => JSON.stringify([row.platform, row.environment, row.id])} columns={columns} dataSource={data?.items ?? []} loading={loading} locale={{ emptyText: "暂无符合条件的订单" }} pagination={false} scroll={{ x: 2010 }} />
       <div className="scans-pagination"><Text>{rangeSummaryPage(page, data?.page_size ?? 20, data?.total ?? 0)}</Text><Pagination disabled={loading} current={page} pageSize={data?.page_size ?? 20} total={data?.total ?? 0} showQuickJumper showSizeChanger={false} onChange={setPage} /></div>
     </section>
+    <Drawer title="Google Play 订单明细" width="55%" rootClassName="notification-detail-drawer-root" open={!!detail} onClose={() => setDetail(null)}>
+      {detail && <PlayOrderEvents orderId={detail.order_id} storeKind={detail.environment === "Production" ? "live" : "test"}
+        accountKey={`${API_BASE}|${session.accessToken}`} request={(path, init) => adminRequest(path, { ...init, token: session.accessToken })} />}
+    </Drawer>
+    {reconcile && <Modal title="按报告订单号补账" open okText="回查订单" cancelText="取消" confirmLoading={reconciling}
+      okButtonProps={{ disabled: !reconcile.orderId.trim() || !reconcile.reason.trim() }} onOk={reconcileOrder} onCancel={() => { if (!reconciling) setReconcile(null); }}>
+      <Form layout="vertical" disabled={reconciling}>
+        <Form.Item label="Google Play 订单 ID"><Input aria-label="Google Play 订单 ID" value={reconcile.orderId} onChange={(event) => setReconcile({ ...reconcile, orderId: event.target.value })} /></Form.Item>
+        <Form.Item label="补账原因"><Input aria-label="补账原因" maxLength={300} value={reconcile.reason} onChange={(event) => setReconcile({ ...reconcile, reason: event.target.value })} /></Form.Item>
+      </Form>
+    </Modal>}
   </PagePanel>;
 }
 
@@ -793,7 +839,7 @@ function AppleNotificationsPage({ session }: { session: AdminSession }) {
       <ScanFilterField className="apple-notification-created-at" label="创建时间（UTC+0）"><DatePicker.RangePicker key={dateKey} format="YYYY-MM-DD" onChange={(_, v) => setDraft({ ...draft, created_from: v[0], created_to: v[1] })} /></ScanFilterField>
       <div className="scans-filter-actions"><Button disabled={loading} onClick={resetNotificationFilters}>重置</Button><Button className="cyan-button" disabled={loading} loading={loading} onClick={applyNotificationFilters}>查询</Button></div>
     </section>
-    <section className="scans-table-panel"><div className="billing-table-actions"><Title level={4}>通知消息列表</Title><Button disabled={loading || optionsLoading} loading={loading || optionsLoading} onClick={refreshNotifications}>刷新</Button></div><Table rowKey="id" columns={columns} dataSource={data?.items ?? []} loading={loading} locale={{ emptyText: "暂无符合条件的通知消息" }} pagination={false} scroll={{ x: 1510 }} />
+    <section className="scans-table-panel"><div className="billing-table-actions"><Title level={4}>苹果通知消息列表</Title><Button disabled={loading || optionsLoading} loading={loading || optionsLoading} onClick={refreshNotifications}>刷新</Button></div><Table rowKey="id" columns={columns} dataSource={data?.items ?? []} loading={loading} locale={{ emptyText: "暂无符合条件的通知消息" }} pagination={false} scroll={{ x: 1510 }} />
       <div className="scans-pagination"><Text>{rangeSummaryPage(page, data?.page_size ?? 20, data?.total ?? 0)}</Text><Pagination disabled={loading} current={page} pageSize={data?.page_size ?? 20} total={data?.total ?? 0} showSizeChanger={false} onChange={setPage} /></div>
     </section>
     <Drawer className="notification-detail-drawer" rootClassName="notification-detail-drawer-root" title="通知消息详情" width="55%" open={detailId !== null} onClose={closeDetail}>
@@ -820,8 +866,8 @@ function AppleNotificationsPage({ session }: { session: AdminSession }) {
 }
 
 type PlayNotificationRow = {
-  topic: string; message_id: string; kind: string; state: string; event_at: string; received_at: string;
-  attempts: number; next_check_at: string | null; last_error: string | null; order_id: string | null;
+  topic: string; message_id: string; kind: string; event_kind?: string; state: string; event_at: string; received_at: string;
+  attempts: number; next_check_at: string | null; last_error: string | null; order_id: string | null; original_order_id: string | null;
   chain: string | null; owner_id: string | null; sku: string | null; store_kind: string | null;
   checked_at: string | null; acknowledgement: string | null;
 };
@@ -829,11 +875,13 @@ type PlayNotificationDetail = PlayNotificationRow & {
   scope: string; redacted_payload: Record<string, unknown> | null; purchase_state: string | null; latest_order_id: string | null;
 };
 
+const DEFAULT_PLAY_NOTICE_FILTERS = { store_kind: "live" };
+
 function PlayNotificationsPage({ session }: { session: AdminSession }) {
   const [page, setPage] = useState(1);
   const [dateKey, setDateKey] = useState(0);
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [draft, setDraft] = useState<Record<string, string>>(DEFAULT_PLAY_NOTICE_FILTERS);
+  const [filters, setFilters] = useState<Record<string, string>>(DEFAULT_PLAY_NOTICE_FILTERS);
   const [selected, setSelected] = useState<Pick<PlayNotificationRow, "topic" | "message_id"> | null>(null);
   const [reason, setReason] = useState("");
   const [retrying, setRetrying] = useState(false);
@@ -856,7 +904,7 @@ function PlayNotificationsPage({ session }: { session: AdminSession }) {
     setFilters(Object.fromEntries(Object.entries(draft).map(([key, value]) => [key, value.trim()])));
     setPage(1);
   }
-  function reset() { setDraft({}); setFilters({}); setPage(1); setDateKey(key => key + 1); }
+  function reset() { setDraft(DEFAULT_PLAY_NOTICE_FILTERS); setFilters(DEFAULT_PLAY_NOTICE_FILTERS); setPage(1); setDateKey(key => key + 1); }
   function refresh() { list.reload(); options.reload(); }
   async function retryNotification() {
     if (!record || retrying || !reason.trim()) return;
@@ -872,49 +920,51 @@ function PlayNotificationsPage({ session }: { session: AdminSession }) {
   const selectOptions = (values: Record<string, string>) => Object.entries(values).map(([value,label]) => ({value,label}));
   const eventOptions = playEventOptions(draft.family, options.data?.kinds ?? []);
   const storeLabel = (row: PlayNotificationRow) => playStoreKinds[row.kind === "test" ? "probe" : row.store_kind ?? "unknown"] ?? "未核实";
+  const noticeEvent = (row: PlayNotificationRow) => playNotificationEvent(row.event_kind ?? row.kind);
   const columns: ColumnsType<PlayNotificationRow> = [
-    { title: "消息 ID", dataIndex: "message_id", width: 180, ellipsis: true },
-    { title: "Android UID", dataIndex: "owner_id", width: 150, ellipsis: true, render: displayValue },
-    { title: "通知订单号", dataIndex: "order_id", width: 185, ellipsis: true, render: displayValue },
-    { title: "主通知类型", width: 105, render: (_, row) => <Tag color="cyan">{playNotificationEvent(row.kind).family}</Tag> },
-    { title: "子通知类型", width: 245, ellipsis: true, render: (_, row) => playNotificationEvent(row.kind).code },
-    { title: "状态名称", width: 170, render: (_, row) => playNotificationEvent(row.kind).name },
-    { title: "处理状态", dataIndex: "state", width: 125, render: (state: string) => playProcessingStates[state] ?? state },
+    { title: "UID", dataIndex: "owner_id", width: 140, ellipsis: true, render: displayValue },
+    { title: "原始交易 ID", dataIndex: "original_order_id", width: 220, ellipsis: true, render: displayValue },
+    { title: "订单 ID", dataIndex: "order_id", width: 225, ellipsis: true, render: displayValue },
+    { title: "消息类别", width: 140, render: (_, row) => <Tag color="cyan">{noticeEvent(row).family}</Tag> },
+    { title: "通知类型", width: 240, ellipsis: true, render: (_, row) => noticeEvent(row).code },
+    { title: "状态名称", width: 180, render: (_, row) => noticeEvent(row).name },
     { title: "SKU", dataIndex: "sku", width: 150, ellipsis: true, render: displayValue },
-    { title: "购买类型", width: 100, render: (_, row) => storeLabel(row) },
-    { title: "接收时间（UTC+0）", dataIndex: "received_at", width: 180, render: formatUtcTime },
+    { title: "环境", width: 100, render: (_, row) => storeLabel(row) },
+    { title: "创建时间（UTC+0）", dataIndex: "received_at", width: 180, render: formatUtcTime },
     { title: "操作", width: 96, render: (_, row) => <Button type="link" onClick={() => {setReason(""); setSelected({topic:row.topic, message_id:row.message_id});}}>查看详情</Button> },
   ];
   const [environment, , packageName] = (data?.scope ?? "").split(":");
-  const event = record && playNotificationEvent(record.kind);
+  const event = record && noticeEvent(record);
   const json = record?.redacted_payload ? JSON.stringify(record.redacted_payload, null, 2) : null;
   const listError = list.error ? "通知消息加载失败，请点击刷新重试" : options.error ? "筛选选项加载失败，请点击刷新重试" : null;
   return <PagePanel error={listError} onRefresh={refresh} showRefresh={false}>
     <form className="scans-filter-panel apple-notifications-filter-panel" onSubmit={e => {e.preventDefault(); applyFilters();}}>
-      {[["uid","Android UID"],["message_id","消息 ID"],["chain","购买链（脱敏）"],["order_id","订单号（含关联购买）"]].map(([key,label]) =>
-        <ScanFilterField key={key} label={label}><Input allowClear value={draft[key] ?? ""} onChange={e => updateDraft(key, e.target.value)} /></ScanFilterField>)}
+      {[["uid","UID"],["original_order_id","原始交易 ID"],["order_id","订单 ID"],["message_id","消息 ID"]].map(([key,label]) =>
+        <ScanFilterField key={key} label={label}><Input allowClear aria-label={label} placeholder={`请输入${label}`} value={draft[key] ?? ""} onChange={e => updateDraft(key, e.target.value)} /></ScanFilterField>)}
       <ScanFilterField label="SKU"><Select showSearch allowClear placeholder="全部" value={draft.sku || undefined} options={(options.data?.skus ?? []).map(value => ({value,label:value}))} onChange={v => updateDraft("sku",v)} /></ScanFilterField>
-      <ScanFilterField label="购买类型"><Select allowClear placeholder="全部" value={draft.store_kind || undefined} options={selectOptions(playStoreKinds)} onChange={v => updateDraft("store_kind",v)} /></ScanFilterField>
-      <ScanFilterField label="主通知类型"><Select allowClear placeholder="全部" value={draft.family || undefined} options={selectOptions(playNotificationFamilies)} onChange={v => updateDraft("family",v)} /></ScanFilterField>
-      <ScanFilterField label="子通知类型"><Select showSearch allowClear placeholder="全部" optionFilterProp="label" value={draft.event_kind || undefined} options={eventOptions} onChange={v => updateDraft("event_kind",v)} /></ScanFilterField>
+      <ScanFilterField label="环境"><Select aria-label="环境" allowClear placeholder="全部" value={draft.store_kind || undefined} options={selectOptions(playStoreKinds)} onChange={v => updateDraft("store_kind",v)} /></ScanFilterField>
+      <ScanFilterField label="消息类别"><Select aria-label="消息类别" allowClear placeholder="全部" value={draft.family || undefined} options={selectOptions(playNotificationFamilies)} onChange={v => updateDraft("family",v)} /></ScanFilterField>
+      <ScanFilterField label="通知类型"><Select aria-label="通知类型" showSearch allowClear placeholder="全部" optionFilterProp="label" value={draft.event_kind || undefined} options={eventOptions} onChange={v => updateDraft("event_kind",v)} /></ScanFilterField>
       <ScanFilterField label="处理状态"><Select allowClear placeholder="全部" value={draft.state || undefined} options={selectOptions(playProcessingStates)} onChange={v => updateDraft("state",v)} /></ScanFilterField>
-      <ScanFilterField className="apple-notification-created-at" label="接收时间（UTC+0）"><DatePicker.RangePicker key={dateKey} format="YYYY-MM-DD" onChange={(_, [from,to]) => setDraft(previous => ({...previous,
-        from: from ? from + "T00:00:00Z" : "", to: to ? new Date(Date.parse(to + "T00:00:00Z") + 86400000).toISOString() : ""}))} /></ScanFilterField>
+      <ScanFilterField className="apple-notification-created-at" label="创建时间（UTC+0）"><DatePicker.RangePicker key={dateKey} showTime allowEmpty={[true, true]} format={ORDER_DATE_FORMAT}
+        onChange={(_, [from, to]) => setDraft(previous => ({ ...previous, from: utcPickerValue(from),
+          to: to ? new Date(Date.parse(utcPickerValue(to)) + 1000).toISOString() : "" }))} /></ScanFilterField>
       <div className="scans-filter-actions"><Button disabled={loading} onClick={reset}>重置</Button><Button className="cyan-button" htmlType="submit" loading={loading}>查询</Button></div>
     </form>
-    <section className="scans-table-panel"><div className="billing-table-actions"><Title level={4}>通知消息列表</Title>
+    <section className="scans-table-panel"><div className="billing-table-actions"><Title level={4}>谷歌通知消息列表</Title>
       <Space wrap>{data && <><Tag>{environment === "production" ? "生产环境（prod）" : "开发环境（dev）"}</Tag><Text>{packageName}</Text><Text type="secondary">截至 {formatUtcTime(data.as_of)} UTC</Text></>}<Button onClick={refresh} loading={loading || options.loading}>刷新</Button></Space></div>
-      <Table rowKey={row => JSON.stringify([row.topic,row.message_id])} columns={columns} dataSource={data?.rows ?? []} loading={loading} locale={{emptyText:"暂无符合条件的通知消息"}} pagination={false} scroll={{x:1700}} />
+      <Table rowKey={row => JSON.stringify([row.topic,row.message_id])} columns={columns} dataSource={data?.rows ?? []} loading={loading} locale={{emptyText:"暂无符合条件的通知消息"}} pagination={false} scroll={{x:1670}} />
       <div className="scans-pagination"><Text>{rangeSummaryPage(page, 20, total)}</Text><Pagination disabled={loading} current={page} total={total} pageSize={20} showSizeChanger={false} onChange={setPage} /></div>
     </section>
-    <Drawer className="notification-detail-drawer" rootClassName="notification-detail-drawer-root" title="Google Play 通知详情" width="55%" open={!!selected} onClose={() => {if (!retrying) setSelected(null);}}>
-      {detail.isError ? <Alert type="error" showIcon message="通知详情加载失败" action={<Button onClick={() => void detail.refetch()}>重试加载</Button>} />
+    <Drawer className="notification-detail-drawer" rootClassName="notification-detail-drawer-root" title="谷歌通知消息详情" width="55%" open={!!selected} onClose={() => {if (!retrying) setSelected(null);}}>
+      {selected && (detail.isError ? <Alert type="error" showIcon message="通知详情加载失败" action={<Button onClick={() => void detail.refetch()}>重试加载</Button>} />
         : !record || !event ? <div className="notification-detail-state"><Spin /></div> : <Space direction="vertical" size="large" style={{width:"100%"}}>
         <DetailSection title="基本信息"><InfoGrid items={[
           {label:"消息 ID",value:record.message_id}, {label:"来源",value:record.topic}, {label:"业务环境与包名",value:record.scope},
-          {label:"主通知类型",value:event.family}, {label:"子通知类型",value:[event.code,event.number].filter(Boolean).join(" · ")}, {label:"状态名称",value:event.name},
-          {label:"Android UID",value:displayValue(record.owner_id)}, {label:"SKU",value:displayValue(record.sku)}, {label:"通知订单号",value:displayValue(record.order_id)},
-          {label:"购买链（脱敏）",value:displayValue(record.chain)}, {label:"事件时间（UTC+0）",value:formatUtcTime(record.event_at)}, {label:"接收时间（UTC+0）",value:formatUtcTime(record.received_at)},
+          {label:"消息类别",value:event.family}, {label:"通知类型",value:[event.code,event.number].filter(Boolean).join(" · ")}, {label:"状态名称",value:event.name},
+          {label:"UID",value:displayValue(record.owner_id)}, {label:"SKU",value:displayValue(record.sku)}, {label:"通知携带的订单 ID",value:displayValue(record.order_id)},
+          {label:"原始交易 ID（购买链最早已核实订单）",value:displayValue(record.original_order_id)},
+          {label:"购买链（脱敏）",value:displayValue(record.chain)}, {label:"事件时间（UTC+0）",value:formatUtcTime(record.event_at)}, {label:"创建时间（UTC+0）",value:formatUtcTime(record.received_at)},
         ]} /></DetailSection>
         <DetailSection title="处理与最近回查"><InfoGrid items={[
           {label:"处理状态",value:playProcessingStates[record.state] ?? record.state}, {label:"尝试次数",value:record.attempts},
@@ -927,7 +977,7 @@ function PlayNotificationsPage({ session }: { session: AdminSession }) {
           try { await navigator.clipboard.writeText(json); message.success("已复制脱敏通知内容"); } catch { message.error("复制失败，请手动选择 JSON 复制"); }
         }}>复制 JSON</Button></div><pre className="json-block">{json}</pre></> : <Text type="secondary">{record.topic === "voided-purchases" ? "此记录来自作废购买回扫。" : "此历史消息未保存通知快照。"}</Text>}</DetailSection>
         {session.role === "super_admin" && record.state === "failed" && <Space><Input aria-label="重试原因" placeholder="填写重试原因" maxLength={300} value={reason} onChange={e => setReason(e.target.value)} /><Button loading={retrying} disabled={!reason.trim()} onClick={retryNotification}>重新处理</Button></Space>}
-      </Space>}
+      </Space>)}
     </Drawer>
   </PagePanel>;
 }
@@ -1865,20 +1915,11 @@ function renderAppVersionStatus(value: AppVersionStatus) {
 }
 
 function billingOrderStatusTag(value: string | null) {
-  const labels: Record<string, string> = {
-    trial: "试用期", initial_purchase: "首次付款", trial_conversion: "试用转付费", upgrade: "升级付款",
-    renewal: "续期付款", grace_recovery: "宽限期重试成功",
-    billing_recovery: "重试期成功", refunded: "退款",
-  };
-  return <Tag>{value ? labels[value] ?? value : "--"}</Tag>;
+  return value ? <Tag>{billingStatusOptions.find((option) => option.value === value)?.label ?? value}</Tag> : "--";
 }
 
 function billingSubscriptionStatusTag(value: string | null) {
-  const labels: Record<string, string> = {
-    TRIAL: "试用中", ACTIVE: "生效中", LIFETIME: "生效中",
-    GRACE_PERIOD: "宽限期", BILLING_RETRY: "重试期", EXPIRED: "已过期", REVOKED: "已过期",
-  };
-  return <Tag>{value ? labels[value] ?? value : "--"}</Tag>;
+  return value ? <Tag>{billingSubscriptionStatusOptions.find((option) => option.value === value)?.label ?? value}</Tag> : "--";
 }
 
 function billingAutoRenewTag(value: number | null) {
@@ -2007,11 +2048,13 @@ const confirmationOptions = [{ value: "confirmed", label: "已确认" }, { value
 const billingStatusOptions = [
   ["trial", "试用期"], ["initial_purchase", "首次付款"], ["trial_conversion", "试用转付费"], ["upgrade", "升级付款"],
   ["renewal", "续期付款"], ["grace_recovery", "宽限期重试成功"],
-  ["billing_recovery", "重试期成功"], ["refunded", "退款"],
+  ["billing_recovery", "重试期成功"], ["refunded", "退款"], ["partial_refund", "部分退款"],
+  ["charged", "已扣款"], ["unreconciled", "待对账"],
 ].map(([value, label]) => ({ value, label }));
 const billingSubscriptionStatusOptions = [
   ["TRIAL", "试用中"], ["ACTIVE", "生效中"], ["GRACE_PERIOD", "宽限期"],
-  ["BILLING_RETRY", "重试期"], ["EXPIRED", "已过期"],
+  ["BILLING_RETRY", "重试期"], ["EXPIRED", "已过期"], ["PAUSED", "已暂停"], ["REVOKED", "已撤销"],
+  ["PENDING", "待支付"], ["PENDING_PURCHASE_CANCELED", "待支付取消"], ["CANCELED", "已取消"],
 ].map(([value, label]) => ({ value, label }));
 const billingChargeCountOptions = [0, 1, 2, 3, 4].map((value) => ({ value: String(value), label: `${value} 次` }))
   .concat([{ value: "5_plus", label: "5 次及以上" }]);

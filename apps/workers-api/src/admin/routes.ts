@@ -1,4 +1,6 @@
 import { playAdmin } from "./google-play";
+import { PLAY_BILLING_ORDER_SQL, PLAY_ORDER_SKU_SQL } from "./google-play-order-report";
+import { googlePlayScope } from "../google-play/access";
 import { allowedAppleProductIds } from "../entitlements/apple-product-policy";
 import {
   ACCESS_TOKEN_EXPIRES_IN_SECONDS,
@@ -22,7 +24,7 @@ import {
 import { cardImageUrl } from "../card-image-url";
 import { createId } from "../id";
 import { createSubscriptionConfigAdminRoutes } from "../subscription-config/routes";
-import { countryDisplayName } from "./country-name";
+import { countryCodeAliases, countryDisplayName } from "./country-name";
 import { createXlsx } from "./xlsx";
 import {
   appVersionConfigKey,
@@ -867,6 +869,134 @@ adminRoutes.get("/billing/transactions", async (c) => {
     },
   } });
 });
+
+adminRoutes.get("/billing/orders/options", (c) => billingOrders(c, "options"));
+adminRoutes.get("/billing/orders/export", (c) => billingOrders(c, "export"));
+adminRoutes.get("/billing/orders", (c) => billingOrders(c, "list"));
+
+const BILLING_REPORT_SORT = "order_time DESC NULLS LAST, platform, environment, id";
+async function billingOrders(c: Context<AdminBindings>, mode: "options" | "export" | "list") {
+  const platform = c.req.query("platform");
+  if (platform && platform !== "iOS" && platform !== "Android") return c.json(VALIDATION_ERROR_RESPONSE, 422);
+  const playScope = googlePlayScope(c.env);
+  if (!playScope && platform === "Android") {
+    return c.json({ success: false, error: { code: "GOOGLE_PLAY_NOT_CONFIGURED", message: "Google Play is not configured." } }, 503);
+  }
+  const sources: string[] = [], bindings: unknown[] = [];
+  if (platform !== "Android") {
+    const scope = await appleBillingAdminScope(c.env, "t");
+    if (!scope) return c.json(INTERNAL_ERROR_RESPONSE, 500);
+    const where = `WHERE t.store = 'app_store' AND t.source_notification_uuid IS NOT NULL AND ${scope.sql}`;
+    sources.push(mode === "options"
+      ? `SELECT t.storefront_country_code AS country, t.product_id AS sku ${BILLING_TRANSACTION_FROM_SQL} ${where}`
+      : `SELECT id, 'iOS' AS platform, uid, original_transaction_id, order_id, country,
+      install_time, order_time, sku, order_status,
+      CASE WHEN subscription_status = 'LIFETIME' THEN 'ACTIVE' ELSE subscription_status END AS subscription_status,
+      auto_renew, environment, amount_micros, currency, amount_usd_micros,
+      CASE WHEN order_status = 'refunded' THEN 0 ELSE amount_usd_micros END AS net_amount_usd_micros,
+      CASE WHEN order_status = 'refunded' THEN amount_usd_micros ELSE 0 END AS refunded_amount_usd_micros,
+      (order_status = 'refunded' AND amount_usd_micros IS NULL) AS refund_amount_missing,
+      charge_count, refund_completed_at, notification_type, notification_subtype
+      FROM (${BILLING_TRANSACTION_SELECT_SQL} ${BILLING_TRANSACTION_FROM_SQL} ${where}) apple`);
+    bindings.push(...scope.bindings);
+  }
+  if (platform !== "iOS" && playScope) {
+    sources.push(mode === "options"
+      ? `SELECT o.country, ${PLAY_ORDER_SKU_SQL} AS sku FROM google_play_order o
+        JOIN google_play_purchase p ON p.scope = o.scope AND p.token_hash = o.token_hash AND p.store_kind = o.store_kind WHERE o.scope = ?`
+      : `(${PLAY_BILLING_ORDER_SQL})`);
+    bindings.push(playScope);
+  }
+  const source = `FROM (${sources.join(" UNION ALL ")}) orders`;
+  if (mode === "options") {
+    const options = await bindAdminQuery(c.env.DB, `SELECT
+      ARRAY_AGG(DISTINCT country ORDER BY country) FILTER (WHERE NULLIF(TRIM(country), '') IS NOT NULL) AS countries,
+      ARRAY_AGG(DISTINCT sku ORDER BY sku) FILTER (WHERE NULLIF(TRIM(sku), '') IS NOT NULL) AS skus ${source}`, bindings)
+      .first<{ countries: string[] | null; skus: string[] | null }>();
+    const countries = [...new Set((options?.countries ?? []).map((code) => countryCodeAliases(code)[0]))].sort();
+    return c.json({ success: true, data: { countries, skus: options?.skus ?? [], google_play_configured: !!playScope } });
+  }
+
+  const filters = c.req.query();
+  const conditions: string[] = [];
+  const uid = normalizeQuery(filters.uid);
+  if (uid) {
+    conditions.push("? = ANY(string_to_array(LOWER(uid), ','))");
+    bindings.push(uid);
+  }
+  addExactCondition(conditions, bindings, "order_id", filters.order_id);
+  addExactCondition(conditions, bindings, "environment", filters.environment);
+  const countries = [...new Set(filters.country?.split(",").map((code) => code.trim()).filter(Boolean).flatMap(countryCodeAliases))];
+  addListCondition(conditions, bindings, "UPPER(TRIM(country))", countries.join(","));
+  for (const [key, column] of [["sku", "sku"], ["status", "order_status"], ["subscription_status", "subscription_status"]]) {
+    addListCondition(conditions, bindings, column, filters[key]);
+  }
+  const autoRenew = filters.auto_renew;
+  if (autoRenew) {
+    if (autoRenew !== "true" && autoRenew !== "false") return c.json(VALIDATION_ERROR_RESPONSE, 422);
+    conditions.push("auto_renew = ?");
+    bindings.push(autoRenew === "true" ? 1 : 0);
+  }
+  const chargeCount = filters.charge_count;
+  if (chargeCount) {
+    if (chargeCount === "5_plus") conditions.push("charge_count >= 5");
+    else if (/^[0-4]$/.test(chargeCount)) { conditions.push("charge_count = ?"); bindings.push(Number(chargeCount)); }
+    else return c.json(VALIDATION_ERROR_RESPONSE, 422);
+  }
+  for (const [key, column] of [["install", "install_time"], ["purchase", "order_time"]]) {
+    const from = readDateBoundary(filters[`${key}_from`], false);
+    const to = readDateBoundary(filters[`${key}_to`], true);
+    if (from === "invalid" || to === "invalid" || invalidDateRange(from, to)) return c.json(VALIDATION_ERROR_RESPONSE, 422);
+    if (from) { conditions.push(`${column} >= ?`); bindings.push(from); }
+    if (to) { conditions.push(`${column} <= ?`); bindings.push(to); }
+  }
+  const filtered = `${source}${conditions.length ? ` WHERE ${conditions.join(" AND ")}` : ""}`;
+  if (mode === "export") {
+    const rows = await bindAdminQuery(c.env.DB, `SELECT * ${filtered} ORDER BY ${BILLING_REPORT_SORT} LIMIT 10001`, bindings)
+      .all<Record<string, unknown>>();
+    if (!rows.results.length) return c.json(NOT_FOUND_RESPONSE, 404);
+    if (rows.results.length > 10_000) {
+      return c.json({ success: false, error: { code: "EXPORT_LIMIT_EXCEEDED", message: "Export is limited to 10,000 rows." } }, 422);
+    }
+    const headers = ["UID", "平台", "原始交易 ID", "订单 ID", "国家/地区", "国家/地区代码", "安装时间（UTC+0）", "订单时间（UTC+0）",
+      "SKU", "订单状态", "当前订阅状态", "自动续期", "环境", "原始金额数值", "原始币种", "金额（USD）", "退款金额（USD）",
+      "扣款次数", "退款完成时间", "Apple 主通知类型", "Apple 子通知类型"];
+    const workbook = createXlsx(headers, rows.results.map((row) => [
+      row.uid, row.platform, row.original_transaction_id, row.order_id, countryDisplayName(row.country), row.country,
+      row.install_time, row.order_time, row.sku, row.order_status, row.subscription_status, row.auto_renew,
+      row.environment, microsToDecimal(row.amount_micros), row.currency, microsToDecimal(row.amount_usd_micros),
+      microsToDecimal(row.refunded_amount_usd_micros), row.charge_count, row.refund_completed_at, row.notification_type, row.notification_subtype,
+    ]));
+    return new Response(workbook, { headers: {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="billing-orders-${new Date().toISOString().slice(0, 10)}.xlsx"`,
+    } });
+  }
+
+  const page = readPositiveInt(filters.page, 1);
+  const pageSize = Math.min(readPositiveInt(filters.page_size, 20), 100);
+  const result = await bindAdminQuery(c.env.DB, `WITH matched AS NOT MATERIALIZED (SELECT * ${filtered}),
+    paged AS (SELECT * FROM matched ORDER BY ${BILLING_REPORT_SORT} LIMIT ? OFFSET ?)
+    SELECT COUNT(*) AS total, SUM(net_amount_usd_micros)::bigint AS amount_usd_micros,
+      SUM(refunded_amount_usd_micros)::bigint AS refunded_amount_usd_micros,
+      COUNT(*) FILTER (WHERE net_amount_usd_micros IS NULL) AS missing_amount_count,
+      COUNT(*) FILTER (WHERE refund_amount_missing) AS missing_refunded_amount_count,
+      COALESCE((SELECT JSONB_AGG(paged ORDER BY ${BILLING_REPORT_SORT}) FROM paged), '[]'::jsonb) AS items
+    FROM matched`, [...bindings, pageSize, (page - 1) * pageSize]).first<{
+      total: number; items: unknown[]; amount_usd_micros: number | null; refunded_amount_usd_micros: number | null;
+      missing_amount_count: number; missing_refunded_amount_count: number;
+    }>();
+  if (!result) return c.json(INTERNAL_ERROR_RESPONSE, 500);
+  const { items, total, missing_amount_count, missing_refunded_amount_count } = result;
+  return c.json({ success: true, data: {
+    items, total, page, page_size: pageSize, google_play_configured: !!playScope,
+    summary: {
+      amount_usd_micros: result.amount_usd_micros ?? (missing_amount_count ? null : 0),
+      refunded_amount_usd_micros: result.refunded_amount_usd_micros ?? (missing_refunded_amount_count ? null : 0),
+      missing_amount_count, missing_refunded_amount_count,
+    },
+  } });
+}
 
 adminRoutes.get("/apple-notifications", async (c) => {
   const page = readPositiveInt(c.req.query("page"), 1);

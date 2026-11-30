@@ -904,3 +904,7 @@ body {
     flex-direction: column;
   }
 }
+
+.billing-order-link.ant-btn-link {
+  padding-inline: 0;
+}

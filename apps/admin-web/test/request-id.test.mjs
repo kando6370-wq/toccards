@@ -57,9 +57,10 @@ test("Admin uses getRandomValues when randomUUID is unavailable because dev runs
 });
 
 test("Google order reconciliation and configuration writes carry an idempotency key on the HTTP dev Admin", async () => {
-  const source = await readFile(new URL("../src/GooglePlay.tsx", import.meta.url), "utf8");
-  const [orders, configs] = source.split("export function PlayConfigs(");
-  for (const component of [orders, configs]) {
-    assert.match(component, /request_id:\s*createRequestId\(\)/);
-  }
+  const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const configs = await readFile(new URL("../src/GooglePlay.tsx", import.meta.url), "utf8");
+  assert.match(app, /"\/google-play\/orders\/reconcile"[^]*?request_id:\s*createRequestId\(\)/);
+  assert.match(configs, /requestId: createRequestId\(\)/);
+  assert.match(configs, /lastReason !== input \? createRequestId\(\) : action\.requestId/);
+  assert.match(configs, /request_id: requestId/);
 });
