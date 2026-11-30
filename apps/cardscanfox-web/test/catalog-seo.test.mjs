@@ -35,6 +35,17 @@ test('fixed public page owners have a clear intent and use English task copy in 
  const price=renderer.resolvePage(new URL('/prices','https://tcgcard.fun')).html;assert.match(price,/<title>Trading Card Price Lookup/);assert.match(price,/Look up the price/);
 });
 
+test('MTG catalog keeps its hub title while explaining Nauctis lookup boundaries',()=>{
+ const page=createRenderer({liveSite:true}).resolvePage(new URL('/games/mtg','https://tcgcard.fun'));
+ assert.match(page.html,/<h1>Magic: The Gathering cards<\/h1>/);
+ assert.match(page.html,/<title>Magic: The Gathering Card Database: Sets &amp; Prices \| CardScanFox<\/title>/);
+ assert.match(page.html,/id="mtg-set-lookup-notes"/);
+ assert.match(page.html,/MTG Nauctis is a Magic set query/);
+ assert.match(page.html,/set code, full collector number, language and foil or treatment state/);
+ assert.match(page.html,/href="\/sets\?game=mtg"/);
+ assert.match(page.html,/An unpublished Nauctis record cannot provide a CardScanFox price reference/);
+});
+
 test('phased indexing retains observed impressions and pauses unlisted public details',()=>{
  const page={seo:{kind:'card',eligible:true},dataAvailable:true};
  assert.equal(mayIndex(new URL('https://tcgcard.fun/cards/717605'),200,page),true);

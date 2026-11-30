@@ -237,6 +237,10 @@ test('new positive sets are explicit owners and the seven-card discovery artifac
   '/blog/trading-card-game-questions',
   '/blog/trading-card-storage-questions',
   '/blog/trading-card-questions',
+  '/blog/delta-reign-booster-box',
+  '/blog/mlp-kayou-cards',
+  '/blog/star-trek-precons',
+  '/blog/riftbound-kda',
  ].map(path=>url(path).href);
  for(const guide of addedGuides)assert.ok(siteLocations.includes(guide),guide);
  assert.equal(siteLocations.filter(location=>!addedGuides.includes(location)).length,baselineSiteCount);

@@ -24,6 +24,10 @@ v1.1.4 已于 2026-11-26 原位归档。本版本承接自本日期起的新增�
 | `04-admin/` | Admin 新功能和操作合同 |
 | `05-delivery/` | 测试、构建、部署、回退和验收证据 |
 
+当前增量：
+
+- [Card keyword cycle Phase 2 implementation](05-delivery/card-keyword-cycle-phase2.md)
+
 没有对应增量时不创建占位文档。新增文档必须从本 README 提供入口；已有合同未变化时直接引用历史版本。
 
 ## 记录规则

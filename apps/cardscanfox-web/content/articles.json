@@ -1290,5 +1290,109 @@
         "url": "https://tcgcard.fun/card-price-data-methodology/"
       }
     ]
+  },
+  {
+    "path": "/blog/delta-reign-booster-box",
+    "title": "Delta Reign Booster Box: Contents, Price and Availability | CardScanFox",
+    "description": "Compare a Delta Reign booster box with other sealed products. Verify box quantity, pack contents, release status and delivered price before buying.",
+    "h1": "Delta Reign booster box: contents, price and availability",
+    "author": "CardScanFox",
+    "file": "delta-reign-booster-box.md",
+    "published": true,
+    "category": "collecting",
+    "publishedAt": "2026-11-30",
+    "sources": [
+      {
+        "label": "Pokémon official product showcase",
+        "url": "https://www.pokemon.com/us/news/pokemon-tcg-mega-evolution-delta-reign-product-showcase"
+      },
+      {
+        "label": "Pokémon press release",
+        "url": "https://press.pokemon.com/en/MEDIA-ALERT-Legendary-Pokemon-Mega-Rayquaza-ex-Descends-into-Battle-in"
+      },
+      {
+        "label": "Delta Reign card list on CardScanFox",
+        "url": "https://tcgcard.fun/blog/delta-reign-pokemon"
+      },
+      {
+        "label": "Delta Reign ETB guide on CardScanFox",
+        "url": "https://tcgcard.fun/blog/delta-reign-etb"
+      }
+    ],
+    "showDescription": false,
+    "updatedAt": "2026-11-30"
+  },
+  {
+    "path": "/blog/mlp-kayou-cards",
+    "title": "My Little Pony Kayou Cards: Sets, Checklist and Card Numbers | CardScanFox",
+    "description": "Review what identifies My Little Pony Kayou cards by set, language, card code and rarity, and check current CardScanFox catalog support.",
+    "h1": "My Little Pony Kayou cards: sets and checklist",
+    "author": "CardScanFox",
+    "file": "mlp-kayou-cards.md",
+    "published": true,
+    "category": "identity",
+    "publishedAt": "2026-11-30",
+    "sources": [
+      {
+        "label": "CardScanFox Pokémon catalog scope",
+        "url": "https://tcgcard.fun/games/pokemon"
+      },
+      {
+        "label": "Bindarium MLP reference guide",
+        "url": "https://www.bindarium.com/sets/mlp/guide"
+      },
+      {
+        "label": "Golden TCG Kayou series reference",
+        "url": "https://goldentcg.app/sets/kayou-series-i9q374dz"
+      }
+    ],
+    "showDescription": false,
+    "updatedAt": "2026-11-30"
+  },
+  {
+    "path": "/blog/star-trek-precons",
+    "title": "Star Trek Precons: Deck Contents and Prices | CardScanFox",
+    "description": "Compare Star Trek Commander precons by deck, contents, region and dated price.",
+    "h1": "Star Trek precons: decks and price checks",
+    "author": "CardScanFox",
+    "file": "star-trek-precons.md",
+    "published": true,
+    "category": "collecting",
+    "publishedAt": "2026-11-30",
+    "sources": [
+      {
+        "label": "CardScanFox Magic catalog scope",
+        "url": "https://tcgcard.fun/games/mtg"
+      },
+      {
+        "label": "Riffle Zone TRK set reference",
+        "url": "https://app.riffle.zone/sets/trk"
+      }
+    ],
+    "showDescription": false,
+    "updatedAt": "2026-11-30"
+  },
+  {
+    "path": "/blog/riftbound-kda",
+    "title": "Riftbound K/DA Cards: Checklist and Price Lookup | CardScanFox",
+    "description": "See what official collection details, card codes and dated sources verify Riftbound K/DA cards, and check current CardScanFox catalog coverage.",
+    "h1": "Riftbound K/DA cards: checklist and lookup",
+    "author": "CardScanFox",
+    "file": "riftbound-kda.md",
+    "published": true,
+    "category": "identity",
+    "publishedAt": "2026-11-30",
+    "sources": [
+      {
+        "label": "CardScanFox card price checker",
+        "url": "https://tcgcard.fun/card-price-checker"
+      },
+      {
+        "label": "GamesAIyan Riftbound K/DA reference",
+        "url": "https://gamesaiyan.com/riftbound/kda-radiance-riftbound-collab"
+      }
+    ],
+    "showDescription": false,
+    "updatedAt": "2026-11-30"
   }
 ]

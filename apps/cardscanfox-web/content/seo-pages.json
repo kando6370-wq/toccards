@@ -44,8 +44,8 @@
   "/card-price-checker": {
     "intent": "同页查询自己的单卡真实发布价格及匹配上下文",
     "title": "Pokémon Card Value Checker & Trading Card Price Checker | CardScanFox",
-    "description": "Use the Pokémon card value checker to find published prices for Pokémon and other trading cards. Match the set, collector number, language and finish.",
-    "question": "What is my trading card worth, and which published price matches my printing?"
+    "description": "Use the CardScanFox trading card price guide and Pokémon value checker to match exact printings, published sources, currencies and observation dates.",
+    "question": "How does a trading card price guide match my exact printing and source?"
   },
   "/card-collection-tracker": {
     "intent": "选择收藏及价值追踪工具",
@@ -394,7 +394,7 @@
   "/games/mtg": {
     "intent": "浏览 Magic: The Gathering 的卡库与价格",
     "title": "Magic: The Gathering Card Database: Sets & Prices | CardScanFox",
-    "description": "Browse Magic: The Gathering card records by set, name and collector number. Match a printing, check its published price and open available card details.",
+    "description": "Browse Magic: The Gathering card records, set codes, collector numbers and dated price references, including checks for specific set queries such as Nauctis.",
     "question": "Which Magic: The Gathering printing matches my card?"
   },
   "/sets/set-b5d02f417546": {
