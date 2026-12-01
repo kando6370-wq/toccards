@@ -29,7 +29,7 @@ let fixtureResponse: ((url: string) => Response | Promise<Response> | undefined)
 beforeEach(() => { fixtureResponse = undefined; });
 beforeAll(async () => {
   db = await PGliteDatabase.create();
-  for (const name of ["0000_business_schema", "0006_mutation_lock", "0014_subscription_display_config", "0018_platform_account_isolation", "0019_google_play_subscriptions", "0020_google_play_first_charge", "0021_google_play_notification_details", "0022_google_play_guest_owners"]) {
+  for (const name of ["0000_business_schema", "0001_price_domain", "0006_mutation_lock", "0014_subscription_display_config", "0018_platform_account_isolation", "0019_google_play_subscriptions", "0020_google_play_first_charge", "0021_google_play_notification_details", "0022_google_play_guest_owners"]) {
     await db.exec(readFileSync(new URL(`../db/postgres/migrations/${name}.sql`, import.meta.url), "utf8"));
   }
   const key = generateKeyPairSync("rsa", {modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"}).toString();
@@ -67,21 +67,40 @@ async function request(path: string, session: string, store: string, init: Reque
   const auth = await signAccessToken({owner_type:"user",owner_id:store,session_id:session},env.JWT_SECRET);
   return app.request(`/api/v1/${path}`,{...init, headers:{Authorization:`Bearer ${auth}`,"Content-Type":"application/json", ...init.headers}},env);
 }
+function reserveAndroidScan(requestId: string) {
+  return request("scan/quota/reserve", "new-install", "android", {
+    method: "POST", headers: { "Idempotency-Key": requestId }, body: JSON.stringify({ request_id: requestId }),
+  });
+}
 it("meters only the approved build on this device and never charges historical free scans to a new cohort",async () => {
   expect((await googlePlayAccess(env,{...owner,session_id:"old-install"})).access_policy).toBe("free_launch");
   expect((await googlePlayAccess(env,owner)).access_policy).toBe("metered");
   const legacy = await reserveScanQuota(db,owner,"old-reservation","free",now,{unlimited:true,startProcessing:false});
   expect(legacy.status).toBe("reserved");
-  for(let i=0;i<10;i++) {
+  for(let i=0;i<9;i++) {
     expect((await reserveScanQuota(db,owner,`new-${i}`,"free",now,{cohort:scope})).status).toBe("reserved");
     await settleScanQuota(db,owner,`new-${i}`,"consumed",null,null,now,scope);
   }
-  expect((await reserveScanQuota(db,owner,"eleventh","free",now,{cohort:scope})).status).toBe("exhausted");
+  const tenth = crypto.randomUUID();
+  const lastFreeSlot = await reserveAndroidScan(tenth);
+  expect([lastFreeSlot.status, await lastFreeSlot.json()]).toMatchObject([200, {
+    data: { quota: { access: "free", unlimited: false, limit: 10, consumed: 9, reserved: 1, remaining: 0 } },
+  }]);
+  await settleScanQuota(db, owner, tenth, "consumed", null, null, new Date(), scope);
+  const exhausted = await reserveAndroidScan(crypto.randomUUID());
+  expect([exhausted.status, await exhausted.json()]).toMatchObject([403, {
+    error: { code: "SCAN_QUOTA_EXHAUSTED" }, quota: { consumed: 10, remaining: 0 },
+  }]);
   expect((await reserveScanQuota(db,owner,"old-reservation","free",now,{cohort:scope})).status).toBe("reserved");
 });
 it("verifies against Play, delivers only to the bound Android space and keeps repeat verification and refunds idempotent",async () => {
   const id = crypto.randomUUID(), args={method:"POST",headers:{"Idempotency-Key":id},body:JSON.stringify({purchase_token:token})};
   expect((await request("entitlements/google/verify","apple","ios",args)).status).toBe(403);
+  await db.query(`INSERT INTO portfolio_folder(id,owner_type,owner_id,name,is_default,created_at,updated_at)
+    VALUES ('play-home','user','android','Main',1,$1,$1)`, [now.toISOString()]);
+  const performance = () => request("portfolio/performance", "new-install", "android");
+  const locked = await performance();
+  expect([locked.status, await locked.json()]).toMatchObject([403, { error: { code: "PREMIUM_REQUIRED" } }]);
   const first = await request("entitlements/google/verify","new-install","android",args);
   expect([first.status,await first.json()]).toMatchObject([200,{data:{premium:true}}]);
   expect((await request("entitlements/google/verify","new-install","android",args)).status).toBe(200);
@@ -90,6 +109,12 @@ it("verifies against Play, delivers only to the bound Android space and keeps re
   expect((await googlePlayAccess({...env,APP_ENVIRONMENT:"production"},owner)).premium).toBe(false);
   await expect(syncPurchase(env,scope,token,"different-space")).rejects.toMatchObject({code:"GOOGLE_PLAY_OWNER_CONFLICT"});
   expect((await googlePlayAccess(env,owner)).premium).toBe(true);
+  const unlocked = await performance();
+  expect([unlocked.status, await unlocked.json()]).toMatchObject([200, { data: { item_count: 0 } }]);
+  const premiumScan = await reserveAndroidScan(crypto.randomUUID());
+  expect([premiumScan.status, await premiumScan.json()]).toMatchObject([200, {
+    data: { quota: { access: "premium", unlimited: true } },
+  }]);
   await syncOrder(env,scope,"live",order.orderId);
   await syncOrder(env,scope,"live",order.orderId);
   expect((await db.query(`SELECT kind,usd_micros::int FROM google_play_order_event ORDER BY event_at`)).rows).toEqual([{kind:"charge",usd_micros:4990000},{kind:"refund",usd_micros:1000000}]);

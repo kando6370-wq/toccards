@@ -27,6 +27,7 @@ import 'package:kando_app/features/profile/profile_page.dart';
 import 'package:kando_app/features/scan/scan_page.dart';
 import 'package:kando_app/features/search/search_controller.dart';
 import 'package:kando_app/features/search/search_page.dart';
+import 'package:kando_app/features/subscription/google_play_controller.dart';
 import 'package:kando_app/features/subscription/subscription_controller.dart';
 import 'package:kando_app/features/subscription/subscription_entitlement_cache.dart';
 import 'package:kando_app/shared/currency/currency.dart';
@@ -48,6 +49,7 @@ import 'package:kando_app/shared/ui/toast.dart';
 import 'package:skeletonizer/skeletonizer.dart';
 
 import '../support/in_memory_auth_storage.dart';
+import '../support/legacy_free_play_controller.dart';
 import '../support/load_inter_fonts.dart';
 import '../support/in_memory_portfolio_amount_hidden_storage.dart';
 import '../support/home_fixture_asset_bundle.dart';
@@ -3835,6 +3837,8 @@ Widget _mockResponsiveHomeApp({
         appCommercialPolicyProvider.overrideWithValue(
           AppCommercialPolicy(isAndroidFreeLaunch: isAndroidFreeLaunch),
         ),
+        if (isAndroidFreeLaunch)
+          playPolicyProvider.overrideWith(LegacyFreePlayController.new),
         authStorageProvider.overrideWithValue(storage),
         authRepositoryProvider.overrideWithValue(
           LocalPlaceholderAuthRepository(storage),

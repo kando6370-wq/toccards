@@ -1099,12 +1099,20 @@ class SubscriptionController extends Notifier<SubscriptionState> {
         return AppPremiumState.unknown;
       }
       final owner = ref.read(authControllerProvider).session?.dataSpaceId;
-      await ref.read(playPolicyProvider.future);
-      if (!ref.mounted ||
-          owner != ref.read(authControllerProvider).session?.dataSpaceId) {
+      final previous = ref.read(playPolicyProvider);
+      try {
+        if (previous.hasError) ref.invalidate(playPolicyProvider);
+        await ref.read(playPolicyProvider.future);
+        if (!ref.mounted ||
+            owner != ref.read(authControllerProvider).session?.dataSpaceId) {
+          return AppPremiumState.unknown;
+        }
+        if (previous.current != null) {
+          await ref.read(playPolicyProvider.notifier).refresh();
+        }
+      } on Exception {
         return AppPremiumState.unknown;
       }
-      await ref.read(playPolicyProvider.notifier).refresh();
       return ref.mounted &&
               owner == ref.read(authControllerProvider).session?.dataSpaceId
           ? _playEntitlement(ref.read(playPolicyProvider).current)

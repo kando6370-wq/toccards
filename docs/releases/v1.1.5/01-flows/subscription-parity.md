@@ -56,6 +56,16 @@ Android 测试包 `com.kando.kandoApp.beta` 的 `1.0.8+224` 连接该环境，�
 
 停用配置而仍有准入商品时，兜底页按 Google Play 在当前设备返回的可买报价选择前三张卡。专项回归覆盖前三项均无报价、后续四项有报价的目录，验证能展示三项且点击后传递选中方案的报价令牌。后台另覆盖了代理直接返回纯文本 500 的情况，筛选错误提示保留 HTTP 状态码。
 
+## 首页皇冠、Performance 和扫描额度（2026-12-01）
+
+MediaCraft API 36 上的正式包 `com.cardai.tcg` `1.0.8+221` 对应 `05782287` 的首版免费策略。该包隐藏皇冠，开放 Performance 和扫描。新版 Android 与 iOS 共用首页的 `PremiumTopEntry` 和 Performance 锁定面板。对已进入计费批次的账号，服务端确认免费后显示皇冠，点击进入全屏订阅页。切到 Performance 可以看到锁定面板，点击 `Unlock Performance` 打开弹窗。有效订阅直接加载数据。免费账号累计有 10 次成功识别额度，第 11 次预留返回 `403 SCAN_QUOTA_EXHAUSTED`。未匹配和识别失败释放预留。有效订阅及明确享有首版或存量免费资格的账号可以继续扫描。
+
+修复前，换账号等待 Play 策略和首次读取返回 503 都被客户端当作首版免费。另一个复现是在换账号后收到上一个账号迟到的无限额度响应。修复后只在服务端明确返回 `free_launch` 或 `legacy_free` 时放行免费能力，权益未知时可以重查。扫描刷新绑定发起请求的账号，迟到的响应无法覆盖新账号。同一账号的预留、结算和 iOS StoreKit 流程继续使用原调用链。
+
+本地验证通过实际首页及订阅路由点击、账号切换、接口恢复，以及本地 PostgreSQL 上经过鉴权的 Performance 和扫描预留接口。模拟 Play 验单后，原先返回 403 的 Performance 返回 200，扫描预留返回 `unlimited: true`。MediaCraft API 36 已覆盖安装并冷启动 dev 包 `com.kando.kandoApp.beta` `1.0.8+226`。本轮模拟器连接 kd201 的 `192.168.50.201:8080` 超时，生产 Google 权益路径返回 404。在线计费、真实 Play 购买及 iOS 真机交易待相应环境和测试账号补验。
+
+`flutter analyze --no-pub` 和全量 `flutter test --no-pub` 通过，Flutter 共 1,497 项。Vitest 使用仓库的 `.wrangler` 排除项和单 worker，扫描路由 58 项、Google 订阅与 Performance 及旧版扫描额度 21 项通过。审查了首页订阅入口、扫描预检、服务端准入及账号切换的异步调用链。dev APK 按标准 `config/test.json` 构建，APK 签名与已装 225 测试包一致。模拟器上的计费验收需要 Play 认可的构建、已启用计费的 dev 环境及非存量测试账号。
+
 ## 商店联调条件
 
 真实测试交易需要目标包下可售的 Play 商品和测试账号。确切商品、周期、试用和市场取当前 Google Play 目录。一次性 Lifetime 在 Apple 属于非消耗型商品，在 Google 需对应的一次性商品及验单路径。账号和商品条件具备后，验收启动、购买、恢复、到期、退款、实时通知和后台对账。

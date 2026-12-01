@@ -7,6 +7,8 @@ import 'package:kando_app/features/subscription/google_play_controller.dart';
 import 'package:kando_app/features/subscription/subscription_entitlement_cache.dart';
 import 'package:kando_app/shared/platform/app_commercial_policy.dart';
 
+import 'support/legacy_free_play_controller.dart';
+
 void main() {
   test(
     'Android free launch builds Free state without Apple or revenue side effects',
@@ -17,7 +19,7 @@ void main() {
             const AppCommercialPolicy(isAndroidFreeLaunch: true),
           ),
           authControllerProvider.overrideWith(_AndroidAuth.new),
-          playPolicyProvider.overrideWith(_LegacyPolicy.new),
+          playPolicyProvider.overrideWith(LegacyFreePlayController.new),
           appSubscriptionConfigurationProvider.overrideWith(
             (ref) =>
                 throw StateError('Android must not load Apple configuration.'),
@@ -48,6 +50,10 @@ void main() {
       await container.read(playPolicyProvider.future);
       final state = container.read(subscriptionControllerProvider);
 
+      expect(
+        container.read(subscriptionAccessPolicyProvider).hasFreePremiumFeatures,
+        isTrue,
+      );
       expect(state.premiumState, AppPremiumState.free);
       expect(state.isPro, isFalse);
       expect(state.isConfigured, isFalse);
@@ -59,10 +65,4 @@ void main() {
 class _AndroidAuth extends AuthController {
   @override
   AuthState build() => const AuthState.ready(session: null);
-}
-
-class _LegacyPolicy extends PlayController {
-  @override
-  Future<PlayPolicy> build() async =>
-      const PlayPolicy(package: 'fixture.play', legacyFree: true);
 }

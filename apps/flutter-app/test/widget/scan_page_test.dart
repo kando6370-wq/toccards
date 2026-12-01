@@ -25,6 +25,7 @@ import 'package:kando_app/features/scan/scan_review_repository.dart';
 import 'package:kando_app/features/search/search_controller.dart';
 import 'package:kando_app/features/search/search_page.dart';
 import 'package:kando_app/features/subscription/scan_quota_controller.dart';
+import 'package:kando_app/features/subscription/google_play_controller.dart';
 import 'package:kando_app/features/subscription/subscription_controller.dart';
 import 'package:kando_app/features/subscription/subscription_entitlement_cache.dart';
 import 'package:kando_app/shared/analytics/analytics_events.dart';
@@ -37,6 +38,7 @@ import 'package:kando_app/shared/scan/scan_api_client.dart';
 import 'package:kando_app/shared/ui/kando_style.dart';
 import 'package:kando_app/shared/ui/toast.dart';
 
+import '../support/legacy_free_play_controller.dart';
 import '../support/load_inter_fonts.dart';
 import '../support/mock_home_repository.dart';
 import '../support/mock_search_repository.dart';
@@ -6171,6 +6173,8 @@ Future<void> _pumpScanTestApp(
         subscriptionControllerProvider.overrideWith(
           subscriptionController ?? _FreeScanSubscriptionController.new,
         ),
+        if (commercialPolicy.isAndroidFreeLaunch)
+          playPolicyProvider.overrideWith(LegacyFreePlayController.new),
         appCommercialPolicyProvider.overrideWithValue(commercialPolicy),
         if (analytics != null) analyticsProvider.overrideWithValue(analytics),
       ],

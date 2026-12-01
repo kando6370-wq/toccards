@@ -18,9 +18,9 @@ class AppCommercialPolicy {
   }
 
   final bool isAndroid;
-  final bool playMetered;
+  final bool? playMetered;
   final bool playSales;
-  bool get isAndroidFreeLaunch => isAndroid && !playMetered;
+  bool get isAndroidFreeLaunch => isAndroid && playMetered == false;
 
   bool get usesAppleSubscription => !isAndroid;
   bool get hasFreePremiumFeatures => isAndroidFreeLaunch;
@@ -36,7 +36,7 @@ final subscriptionAccessPolicyProvider = Provider<AppCommercialPolicy>((ref) {
   if (!platform.isAndroid) return platform;
   final play = ref.watch(
     playPolicyProvider.select(
-      (state) => (state.current?.metered == true, state.current?.sales == true),
+      (state) => (state.current?.metered, state.current?.sales == true),
     ),
   );
   return AppCommercialPolicy(
