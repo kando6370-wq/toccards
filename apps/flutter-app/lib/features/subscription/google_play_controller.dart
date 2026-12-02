@@ -23,7 +23,7 @@ import 'subscription_singular_events.dart';
 
 class PlayPolicy {
   const PlayPolicy({
-    this.metered = false,
+    this.metered,
     this.legacyFree = false,
     this.premium = false,
     this.sales = false,
@@ -33,12 +33,18 @@ class PlayPolicy {
     this.expires,
     this.renews,
   });
-  final bool metered, legacyFree, premium, sales;
+  // Null until the server identifies this session's access policy.
+  final bool? metered;
+  final bool legacyFree, premium, sales;
   final String? account, package, product, expires;
   final bool? renews;
 
   factory PlayPolicy.fromJson(Map<String, dynamic> data) => PlayPolicy(
-    metered: data['access_policy'] == 'metered',
+    metered: switch (data['access_policy']) {
+      'metered' => true,
+      'free_launch' || 'legacy_free' => false,
+      _ => throw const FormatException('Invalid Google Play access policy'),
+    },
     legacyFree: data['access_policy'] == 'legacy_free',
     premium: data['premium'] == true,
     sales: data['sales_available'] == true,

@@ -594,7 +594,7 @@ function InstallationsPage({ session }: { session: AdminSession }) {
   );
 }
 
-const DEFAULT_ORDER_FILTERS = { environment: "Production" };
+const DEFAULT_ORDER_FILTERS = { environment: DEFAULT_BILLING_ENVIRONMENT };
 const ORDER_DATE_FORMAT = "YYYY-MM-DD HH:mm:ss";
 
 function utcPickerValue(value: string, milliseconds = "000") {

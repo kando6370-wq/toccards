@@ -12,6 +12,7 @@ import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_interface.dart';
 import 'package:kando_app/app/router.dart';
 import 'package:kando_app/app/theme.dart';
+import 'package:kando_app/features/home/home_controller.dart';
 import 'package:kando_app/features/profile/profile_page.dart';
 import 'package:kando_app/features/scan/scan_permissions.dart';
 import 'package:kando_app/features/subscription/subscription_page.dart';
@@ -22,10 +23,17 @@ import 'package:kando_app/features/auth/auth_models.dart';
 import 'package:kando_app/features/subscription/google_play_controller.dart';
 import 'package:kando_app/features/subscription/subscription_display_config.dart';
 import 'package:kando_app/features/subscription/subscription_navigation.dart';
+import 'package:kando_app/features/subscription/subscription_controller.dart';
+import 'package:kando_app/features/subscription/subscription_entitlement_cache.dart';
 import 'package:kando_app/features/subscription/subscription_revenue_reporter.dart';
 import 'package:kando_app/shared/platform/app_commercial_policy.dart';
+import 'package:kando_app/shared/portfolio/portfolio_api_client.dart';
+import 'package:kando_app/shared/portfolio/portfolio_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/home_fixture_asset_bundle.dart';
 import 'support/in_memory_auth_storage.dart';
+import 'support/mock_home_repository.dart';
 
 AuthSession _user(String id) => AuthSession(
   ownerType: OwnerType.user,
@@ -102,6 +110,8 @@ class _Server implements HttpClientAdapter {
       report = false,
       acknowledgeFailed = false;
   String? unavailablePlacement;
+  bool policyUnavailable = false;
+  int performanceReads = 0;
   final catalogs = <String>[];
   final admitted = <Map<String, String>>[];
   int verifications = 0, acknowledgements = 0;
@@ -116,6 +126,7 @@ class _Server implements HttpClientAdapter {
     final who = options.headers['Authorization'];
     Object? data;
     if (options.path == '/entitlements/google/play') {
+      if (policyUnavailable) return ResponseBody.fromString('', 503);
       if (who == 'Bearer second') await secondOwner.future;
       data = {
         'access_policy': metered ? 'metered' : 'free_launch',
@@ -124,6 +135,20 @@ class _Server implements HttpClientAdapter {
         'premium': who == 'Bearer first' && premium,
         'package_name': 'com.example.cards',
         'singular_delivery': report,
+      };
+    } else if (options.path == '/portfolio/performance') {
+      performanceReads++;
+      expect(options.headers['X-Local-Premium-State'], isNull);
+      data = {
+        'range': options.queryParameters['range'],
+        'range_start': '2026-11-01',
+        'range_end': '2026-12-01',
+        'item_count': 0,
+        'purchase_price_item_count': 0,
+        'market_price_status': 'missing',
+        'purchase_price_status': 'missing',
+        'current': {'date': '2026-12-01', 'market_value_usd': 0, 'quantity': 0},
+        'series': [],
       };
     } else if (options.path.startsWith('/google-play/catalog')) {
       final placement = options.uri.queryParameters['placement']!;
@@ -235,8 +260,11 @@ void main() {
     final dio = Dio(BaseOptions(baseUrl: 'https://fixture.invalid/api/v1'))
       ..httpClientAdapter = server;
     container = ProviderContainer(
+      retry: (_, _) => null,
       overrides: [
         authControllerProvider.overrideWith(_Auth.new),
+        homeRepositoryProvider.overrideWithValue(const MockHomeRepository()),
+        portfolioApiClientProvider.overrideWithValue(PortfolioApiClient(dio)),
         profileVersionProvider.overrideWith((_) async => '1.0.8'),
         scanQuotaControllerProvider.overrideWith(_ExhaustedQuota.new),
         scanPermissionGatewayProvider.overrideWithValue(_CameraPermission()),
@@ -283,21 +311,64 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  Future<GoRouter> openProfile(WidgetTester tester) async {
+  Future<GoRouter> openRoute(
+    WidgetTester tester, [
+    String location = '/profile',
+  ]) async {
     usePhoneScreen(tester);
-    final router = container.read(appRouterProvider)..go('/profile');
+    final router = container.read(appRouterProvider)..go(location);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp.router(
           theme: buildKandoTheme(),
           routerConfig: router,
+          builder: (_, child) =>
+              DefaultAssetBundle(bundle: homeFixtureAssetBundle, child: child!),
         ),
       ),
     );
     await tester.pumpAndSettle();
     return router;
   }
+
+  testWidgets(
+    'metered Android Home opens the crown Page, locks Performance, then loads it after verified Premium',
+    (tester) async {
+      final router = await openRoute(tester, '/home');
+      final crown = find.byKey(const Key('home-premium-top-entry'));
+      await tester.tap(crown);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SubscriptionPage>(find.byType(SubscriptionPage)).sheet,
+        isFalse,
+      );
+      router.pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('home-performance-tab')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home-performance-locked')), findsOneWidget);
+      expect(server.performanceReads, 0);
+      final unlock = find.byKey(const Key('home-unlock-performance'));
+      await tester.ensureVisible(unlock);
+      await tester.tap(unlock);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SubscriptionPage>(find.byType(SubscriptionPage)).sheet,
+        isTrue,
+      );
+      router.pop();
+      await tester.pumpAndSettle();
+      server.premium = true;
+      final refresh = container.read(playPolicyProvider.notifier).refresh();
+      await tester.pumpAndSettle();
+      await refresh;
+      expect(crown, findsNothing);
+      expect(find.byKey(const Key('home-performance-empty')), findsOneWidget);
+      expect(server.performanceReads, 1);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   for (final page in [false, true]) {
     for (final modal in [false, true]) {
@@ -306,7 +377,7 @@ void main() {
         (tester) async {
           server.pagePublished = page;
           server.modalPublished = modal;
-          final router = await openProfile(tester);
+          final router = await openRoute(tester);
           await tester.tap(find.byKey(const Key('profile-premium-top-entry')));
           await tester.pumpAndSettle();
           expect(
@@ -359,7 +430,7 @@ void main() {
           'offer_id': 'welcome',
         });
       }
-      final router = await openProfile(tester);
+      final router = await openRoute(tester);
       router.go('/subscription');
       await tester.pumpAndSettle();
       expect(find.text('monthly'), findsOneWidget);
@@ -384,7 +455,7 @@ void main() {
     'an unavailable Play service still leaves a closable full paywall with Restore and a retry',
     (tester) async {
       server.unavailablePlacement = 'page';
-      final router = await openProfile(tester);
+      final router = await openRoute(tester);
       router.go('/subscription');
       await tester.pumpAndSettle();
       expect(find.text('Choose Your Plan'), findsOneWidget);
@@ -404,7 +475,7 @@ void main() {
     'turning off sales preserves restore, the shared design and verified access, while disabling checkout',
     (tester) async {
       server.sales = false;
-      final router = await openProfile(tester);
+      final router = await openRoute(tester);
       expect(find.text('Restore'), findsOneWidget);
       router.go('/subscription?presentation=sheet');
       await tester.pumpAndSettle();
@@ -554,6 +625,55 @@ void main() {
       );
     },
   );
+  test(
+    'switching away from a free-launch account waits for the new scan and Performance policy',
+    () async {
+      server.metered = false;
+      await controller();
+      expect(
+        container.read(subscriptionAccessPolicyProvider).hasFreePremiumFeatures,
+        isTrue,
+      );
+      server.metered = true;
+      (container.read(authControllerProvider.notifier) as _Auth).use('second');
+      expect(
+        container.read(subscriptionAccessPolicyProvider).hasFreePremiumFeatures,
+        isFalse,
+      );
+      server.secondOwner.complete();
+      await container.read(playPolicyProvider.future);
+      expect(
+        container.read(subscriptionAccessPolicyProvider).hasFreePremiumFeatures,
+        isFalse,
+      );
+      expect(container.read(subscriptionPageEntryVisibleProvider), isTrue);
+    },
+  );
+
+  test(
+    'an unavailable Play policy keeps restricted actions unknown until the server recovers',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      server.policyUnavailable = true;
+      await expectLater(
+        container.read(playPolicyProvider.future),
+        throwsA(isA<DioException>()),
+      );
+      expect(
+        container.read(subscriptionAccessPolicyProvider).hasFreePremiumFeatures,
+        isFalse,
+      );
+      expect(container.read(subscriptionPageEntryVisibleProvider), isFalse);
+      final subscriptions = container.read(
+        subscriptionControllerProvider.notifier,
+      );
+      expect(await subscriptions.refreshEntitlement(), AppPremiumState.unknown);
+      server.policyUnavailable = false;
+      expect(await subscriptions.refreshEntitlement(), AppPremiumState.free);
+      expect(container.read(subscriptionPageEntryVisibleProvider), isTrue);
+    },
+  );
+
   test(
     'a free-launch installation keeps its features and the Android login path',
     () async {
