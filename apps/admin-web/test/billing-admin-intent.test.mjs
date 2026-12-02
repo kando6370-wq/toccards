@@ -17,6 +17,7 @@ test("billing admin follows the v1.1 order facts contract without making UID the
   assert.doesNotMatch(app, /label: "Google Play 订单统计"/);
   const orderPage = app.slice(app.indexOf("function BillingOrdersPage("), app.indexOf("function AppleNotificationsPage("));
   assert.match(orderPage, /const base = "\/billing\/orders"/);
+  assert.match(app, /const DEFAULT_ORDER_FILTERS = \{ environment: DEFAULT_BILLING_ENVIRONMENT \};/);
   assert.match(orderPage, /queryPath\(base, page, filters\)/);
   assert.match(orderPage, /downloadAdminFile\(`\$\{base\}\/export\?\$\{filterParams\(filters\)\}/);
   assert.match(orderPage, /const lastPage = Math\.max\(1, Math\.ceil\(data\.total \/ data\.page_size\)\)/);
