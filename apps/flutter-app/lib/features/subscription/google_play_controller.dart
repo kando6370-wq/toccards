@@ -63,6 +63,31 @@ extension CurrentPlayPolicy on AsyncValue<PlayPolicy> {
 
 typedef PlayCatalog = ({String title, List<PlayChoice> choices});
 
+Map<String, dynamic> playFallbackConfig(AppEnvironment environment) {
+  final prod = environment == AppEnvironment.production;
+  return {
+    'title': 'Premium',
+    'fallback': true,
+    'plans': [
+      for (final period in ['weekly', 'yearly'])
+        {
+          'product_id': prod ? 'cardai.pro' : 'cardai.dev',
+          'base_plan_id': prod ? 'cardai-$period' : 'cardai-dev-$period-auto-v2',
+          'offer_id': '',
+          'label': period == 'weekly' ? 'Weekly' : 'Yearly',
+          'is_default': period == 'yearly',
+        },
+    ],
+  };
+}
+
+String _playRenewalLabel(String period) => switch (period) {
+  'P1W' || 'P7D' => 'Weekly',
+  'P1M' => 'Monthly',
+  'P1Y' || 'P12M' => 'Yearly',
+  _ => 'Every ${playPeriod(period)}',
+};
+
 class PlayChoice {
   PlayChoice(
     this.product,
@@ -432,22 +457,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     );
     if (data['status'] == 'not_applicable') return null;
     if (data['status'] == 'unconfigured') {
-      final approved =
-          (data['products'] as List?)?.whereType<Map>() ?? const [];
-      // Show only approved Play offers. Their prices and eligibility are read from this device.
-      final plans = [
-        for (final plan in approved)
-          {
-            ...plan,
-            'label': plan['base_plan_id'] == ''
-                ? 'Lifetime'
-                : plan['base_plan_id'],
-            'is_default': false,
-          },
-      ];
-      if (plans.isEmpty) return null;
-      plans.first['is_default'] = true;
-      return {'title': 'Premium', 'plans': plans, 'fallback': true};
+      return playFallbackConfig(AppConfig.environment);
     }
     final config = data['config'];
     if (data['status'] != 'configured' ||
@@ -502,13 +512,17 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         if (product.id == plan['product_id'] &&
             offer.basePlanId == plan['base_plan_id'] &&
             (offer.offerId ?? '') == plan['offer_id'] &&
+            offer.offerIdToken.isNotEmpty &&
             offer.pricingPhases.isNotEmpty &&
+            offer.pricingPhases.last.recurrenceMode == RecurrenceMode.infiniteRecurring &&
             offer.installmentPlanDetails == null) {
           choices.add(
             PlayChoice(
               product,
               offer,
-              plan['label'] as String,
+              config['fallback'] == true
+                  ? _playRenewalLabel(offer.pricingPhases.last.billingPeriod)
+                  : plan['label'] as String,
               plan['is_default'] == true,
             ),
           );

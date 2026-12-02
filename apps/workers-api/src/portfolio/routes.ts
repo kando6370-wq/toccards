@@ -13,7 +13,6 @@ import {
 import type { Env } from "../env";
 import { createId } from "../id";
 import { authenticateOwner, type AuthenticatedOwner } from "../owner-auth";
-import { LOCAL_PREMIUM_STATE_HEADER } from "../entitlements/premium-access";
 import {
   resolvePremiumAccess,
   type PremiumAccess,
@@ -641,7 +640,7 @@ export function createPortfolioRoutes(
 
     const days = positiveIntegerOrDefault(c.req.query("days"), 90, 365);
     if (days > 90) {
-      const { access, freeLaunch } = await platformAccess(c.env, auth.owner, c.req.header(LOCAL_PREMIUM_STATE_HEADER), premiumAccess);
+      const { access, freeLaunch } = await platformAccess(c.env, auth.owner, c.req.raw.headers, premiumAccess);
       if (access === "sync_required") {
         return c.json(ENTITLEMENT_SYNC_REQUIRED_RESPONSE, 409);
       }
@@ -676,7 +675,7 @@ export function createPortfolioRoutes(
     const range = parsePerformanceRange(c.req.query("range"));
     if (!range) return c.json(VALIDATION_ERROR_RESPONSE, 422);
     {
-      const { access, freeLaunch } = await platformAccess(c.env, auth.owner, c.req.header(LOCAL_PREMIUM_STATE_HEADER), premiumAccess);
+      const { access, freeLaunch } = await platformAccess(c.env, auth.owner, c.req.raw.headers, premiumAccess);
       if (access === "sync_required") {
         return c.json(ENTITLEMENT_SYNC_REQUIRED_RESPONSE, 409);
       }
@@ -703,7 +702,7 @@ export function createPortfolioRoutes(
     const range = parsePerformanceRange(c.req.query("range"));
     if (!range) return c.json(VALIDATION_ERROR_RESPONSE, 422);
     {
-      const { access, freeLaunch } = await platformAccess(c.env, auth.owner, c.req.header(LOCAL_PREMIUM_STATE_HEADER), premiumAccess);
+      const { access, freeLaunch } = await platformAccess(c.env, auth.owner, c.req.raw.headers, premiumAccess);
       if (access === "sync_required") {
         return c.json(ENTITLEMENT_SYNC_REQUIRED_RESPONSE, 409);
       }
@@ -1493,7 +1492,7 @@ export function createPortfolioRoutes(
     const now = new Date().toISOString();
     const folderId = idempotencyKey ?? createId();
     const { access, freeLaunch: androidFreeLaunch } = await platformAccess(
-      c.env, auth.owner, c.req.header(LOCAL_PREMIUM_STATE_HEADER), premiumAccess,
+      c.env, auth.owner, c.req.raw.headers, premiumAccess,
     );
     if (access === "sync_required") {
       return c.json(ENTITLEMENT_SYNC_REQUIRED_RESPONSE, 409);

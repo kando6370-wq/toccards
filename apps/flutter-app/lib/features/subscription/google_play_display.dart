@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:in_app_purchase_android/billing_client_wrappers.dart';
 import 'package:subscription_core/subscription_core.dart';
 
+import '../../shared/api/api_environment.dart';
 import 'google_play_controller.dart';
 import 'subscription_display_config.dart';
 import 'subscription_display_controller.dart';
@@ -11,51 +12,39 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
   return (SubscriptionPageType type) {
     Map<String, dynamic>? presentation;
     final play = ref.read(playPolicyProvider.notifier);
+    final defaults = playFallbackConfig(AppConfig.environment);
     return SubscriptionDisplayController(
       fallback: SubscriptionDisplayConfig(
         pageType: type,
         isLocalFallback: true,
-        skus: const [
-          // Preview keys never go to Play. Checkout requires an admitted, device-priced offer.
-          SubscriptionDisplaySku(
-            productId: 'preview:weekly',
-            type: DisplayProductType.subscription,
-            copy: SubscriptionCopy(name: 'Weekly'),
-            offlinePrice: 'Price unavailable',
-            offlineFullPrice: '',
-          ),
-          SubscriptionDisplaySku(
-            productId: 'preview:yearly',
-            type: DisplayProductType.subscription,
-            isDefault: true,
-            copy: SubscriptionCopy(name: 'Yearly'),
-            offlinePrice: 'Price unavailable',
-            offlineFullPrice: '',
-          ),
-          SubscriptionDisplaySku(
-            productId: 'preview:lifetime',
-            type: DisplayProductType.nonConsumable,
-            copy: SubscriptionCopy(name: 'Lifetime'),
-            offlinePrice: 'Price unavailable',
-            offlineFullPrice: '',
-          ),
+        skus: [
+          for (final plan in (defaults['plans'] as List).cast<Map>())
+            SubscriptionDisplaySku(
+              productId: '${plan['product_id']}/${plan['base_plan_id']}/',
+              type: DisplayProductType.subscription,
+              isDefault: plan['is_default'] as bool,
+              copy: SubscriptionCopy(name: plan['label'] as String),
+              offlinePrice: 'Price unavailable',
+              offlineFullPrice: '',
+            ),
         ],
       ),
+      previewConfiguredSkus: true,
       storeUnavailableMessage:
           'No plans are available from Google Play. Check your account and retry.',
       retryDelays: const [],
       loadConfig: (_) async {
+        presentation = null;
         presentation = await ref.refresh(
           playDisplayConfigProvider(type).future,
         );
         final config = presentation;
-        if (config == null) return null;
+        if (config == null || config['fallback'] == true) return null;
         if (config['display'] case final Map display) {
           return SubscriptionDisplayConfig.fromJson(display, type);
         }
         return SubscriptionDisplayConfig(
           pageType: type,
-          isLocalFallback: config['fallback'] == true,
           skus: [
             for (final plan in (config['plans'] as List).whereType<Map>())
               SubscriptionDisplaySku(
@@ -71,11 +60,7 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
         );
       },
       loadProducts: (requested) async {
-        final config = presentation;
-        if (config == null ||
-            requested.every((id) => id.startsWith('preview:'))) {
-          return [];
-        }
+        final config = presentation ?? defaults;
         final catalog = await play.choicesForConfig(config);
         final products = [
           for (final choice in catalog.choices)

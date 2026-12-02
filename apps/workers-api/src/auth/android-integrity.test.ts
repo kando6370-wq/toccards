@@ -100,6 +100,12 @@ describe("Android session installation proof", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("verifies a real Play build when dev also supports sideload authentication", async () => {
+    mockGoogle(payload());
+    const result = await verifyAndroidInstallation(environment({ APP_ENVIRONMENT:"development", ANDROID_INTEGRITY_ALLOW_DEVELOPMENT:"true" }), "installation-proof", binding, now);
+    expect(result).toMatchObject({status:"verified",build:{package_name:packageName,version_code:221}});
+  });
+
   it("requires proof in development unless the bypass is explicitly enabled", async () => {
     expect(await verifyAndroidInstallation(environment({ APP_ENVIRONMENT: "development" }), undefined, binding, now))
       .toBe("invalid");

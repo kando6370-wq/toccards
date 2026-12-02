@@ -27,6 +27,7 @@ import 'package:kando_app/features/subscription/subscription_controller.dart';
 import 'package:kando_app/features/subscription/subscription_entitlement_cache.dart';
 import 'package:kando_app/features/subscription/subscription_revenue_reporter.dart';
 import 'package:kando_app/shared/platform/app_commercial_policy.dart';
+import 'package:kando_app/shared/api/api_environment.dart';
 import 'package:kando_app/shared/portfolio/portfolio_api_client.dart';
 import 'package:kando_app/shared/portfolio/portfolio_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -55,6 +56,9 @@ class _Auth extends AuthController {
 class _Billing extends InAppPurchasePlatform {
   final events = StreamController<List<PurchaseDetails>>.broadcast();
   int micros = 4990000;
+  String productId = 'premium';
+  final periods = <String, String>{};
+  final queried = <Set<String>>[];
   String? offer = 'welcome';
   List<String> basePlans = ['monthly'];
   GooglePlayPurchaseParam? launched;
@@ -62,10 +66,11 @@ class _Billing extends InAppPurchasePlatform {
   Stream<List<PurchaseDetails>> get purchaseStream => events.stream;
   @override
   Future<ProductDetailsResponse> queryProductDetails(Set<String> ids) async {
+    queried.add(ids);
     final details = ProductDetailsWrapper(
       description: 'Premium',
       name: 'Premium',
-      productId: 'premium',
+      productId: productId,
       productType: ProductType.subs,
       title: 'Premium',
       subscriptionOfferDetails: [
@@ -73,12 +78,12 @@ class _Billing extends InAppPurchasePlatform {
           SubscriptionOfferDetailsWrapper(
             basePlanId: basePlan,
             offerId: offer,
-            offerIdToken: 'token-$micros',
+            offerIdToken: 'token-$basePlan-$micros',
             offerTags: [],
             pricingPhases: [
               PricingPhaseWrapper(
                 billingCycleCount: 0,
-                billingPeriod: 'P1M',
+                billingPeriod: periods[basePlan] ?? 'P1M',
                 formattedPrice: (micros / 1000000).toStringAsFixed(2),
                 priceAmountMicros: micros,
                 priceCurrencyCode: 'USD',
@@ -406,38 +411,21 @@ void main() {
       );
     }
   }
-  testWidgets(
-    'a disabled placement still sells an admitted offer after three unavailable plans',
-    (tester) async {
-      server.pagePublished = false;
-      for (final product in [
-        'a-retired',
-        'b-other-region',
-        'c-unavailable',
-        'premium',
-      ]) {
-        server.admitted.add({
-          'product_id': product,
-          'base_plan_id': 'monthly',
-          'offer_id': 'welcome',
-        });
-      }
-      billing.basePlans.addAll(['monthly-b', 'monthly-c', 'monthly-d']);
-      for (final basePlan in billing.basePlans.skip(1)) {
-        server.admitted.add({
-          'product_id': 'premium',
-          'base_plan_id': basePlan,
-          'offer_id': 'welcome',
-        });
-      }
+  for (final sheet in [false, true]) {
+    testWidgets('unconfigured Play placement sells only its weekly and yearly defaults: sheet=$sheet', (tester) async {
+      server.pagePublished = server.modalPublished = false;
+      server.admitted.add({'product_id': 'premium', 'base_plan_id': 'monthly', 'offer_id': 'welcome'});
+      billing.productId = 'cardai.dev';
+      billing.offer = null;
+      billing.basePlans = ['cardai-dev-weekly-auto', 'cardai-dev-weekly-auto-v2', 'cardai-dev-yearly-auto-v2'];
+      billing.periods.addAll({'cardai-dev-weekly-auto-v2': 'P1W', 'cardai-dev-yearly-auto-v2': 'P1Y'});
       final router = await openRoute(tester);
-      router.go('/subscription');
+      router.go(sheet ? '/subscription?presentation=sheet' : '/subscription');
       await tester.pumpAndSettle();
-      expect(find.text('monthly'), findsOneWidget);
-      expect(find.text('monthly-b'), findsOneWidget);
-      expect(find.text('monthly-c'), findsOneWidget);
-      expect(find.text('monthly-d'), findsNothing);
-      expect(find.text('Price unavailable'), findsNothing);
+      expect(billing.queried.last, {'cardai.dev'});
+      expect(find.text('Weekly'), findsOneWidget);
+      expect(find.text('Yearly'), findsOneWidget);
+      expect(find.text('Lifetime'), findsNothing);
       final checkout = find.byKey(const Key('subscription-purchase-button'));
       await tester.ensureVisible(checkout);
       expect(tester.widget<FilledButton>(checkout).onPressed, isNotNull);
@@ -445,11 +433,61 @@ void main() {
       for (var i = 0; i < 10 && billing.launched == null; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
-      expect(billing.launched?.productDetails.id, 'premium');
-      expect(billing.launched?.offerToken, 'token-${billing.micros}');
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
+      expect(billing.launched?.productDetails.id, 'cardai.dev');
+      expect(billing.launched?.offerToken, 'token-cardai-dev-yearly-auto-v2-${billing.micros}');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  test('prod and dev defaults use their own subscription and offerless base plans', () {
+    for (final (env, product, bases) in [
+      (AppEnvironment.production, 'cardai.pro', ['cardai-weekly', 'cardai-yearly']),
+      (AppEnvironment.test, 'cardai.dev', ['cardai-dev-weekly-auto-v2', 'cardai-dev-yearly-auto-v2']),
+    ]) {
+      final plans = (playFallbackConfig(env)['plans'] as List).cast<Map>();
+      expect(plans.map((p) => [p['product_id'],p['base_plan_id'],p['offer_id']]),
+          [for (final base in bases) [product,base,'']]);
+    }
+  });
+
+  testWidgets('dev fallback discloses the real monthly period before checkout and rechecks a changed quote', (tester) async {
+    server.pagePublished = false;
+    billing.productId = 'cardai.dev';
+    billing.offer = null;
+    billing.basePlans = ['cardai-dev-weekly-auto-v2', 'cardai-dev-yearly-auto-v2'];
+    await openRoute(tester, '/subscription');
+    expect(find.text('Monthly'), findsNWidgets(2));
+    expect(find.text('Weekly'), findsNothing);
+    expect(find.textContaining('every 1 month'), findsWidgets);
+    final play = container.read(playPolicyProvider.notifier);
+    await tester.runAsync(() async {
+      final selected = (await play.choices(SubscriptionPageType.page)).choices.last;
+      billing.periods['cardai-dev-yearly-auto-v2'] = 'P1Y';
+      expect(await play.buy(SubscriptionPageType.page, selected), isFalse);
+    });
+    expect(billing.launched, isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('retry replaces an unavailable published Page when the operator disables it', (tester) async {
+    billing.productId = 'cardai.dev';
+    billing.offer = null;
+    billing.basePlans = ['cardai-dev-weekly-auto-v2'];
+    billing.periods['cardai-dev-weekly-auto-v2'] = 'P1W';
+    await openRoute(tester, '/subscription');
+    expect(find.text('Monthly'), findsOneWidget);
+    expect(find.text('Price unavailable'), findsOneWidget);
+    expect(find.text('Weekly'), findsNothing);
+    final button = find.byKey(const Key('subscription-purchase-button'));
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    server.pagePublished = false;
+    final retry = find.byKey(const Key('subscription-products-retry'));
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(find.text('Weekly'), findsOneWidget);
+    expect(find.text('Monthly'), findsNothing);
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    expect(billing.launched, isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets(
     'an unavailable Play service still leaves a closable full paywall with Restore and a retry',
@@ -513,8 +551,8 @@ void main() {
       expect(find.text('Choose Your Plan'), findsOneWidget);
       expect(find.text('Yearly'), findsOneWidget);
       expect(find.text('Weekly'), findsOneWidget);
-      expect(find.text('Lifetime'), findsOneWidget);
-      expect(find.text('Price unavailable'), findsNWidgets(3));
+      expect(find.text('Lifetime'), findsNothing);
+      expect(find.text('Price unavailable'), findsNWidgets(2));
       expect(
         tester
             .widget<FilledButton>(
@@ -524,7 +562,7 @@ void main() {
         isNull,
       );
       final weekly = find.byKey(
-        const Key('subscription-offline-product-preview:weekly'),
+        const Key('subscription-offline-product-cardai.dev/cardai-dev-weekly-auto-v2/'),
       );
       await tester.ensureVisible(weekly);
       await tester.tap(weekly);
@@ -576,7 +614,7 @@ void main() {
       (container.read(authControllerProvider.notifier) as _Auth).use('second');
       expect(container.read(subscriptionPageEntryVisibleProvider), isFalse);
       server.secondOwner.complete();
-      expect(await container.read(page.future), isNull);
+      expect(await container.read(page.future), playFallbackConfig(AppEnvironment.test));
       expect(container.read(subscriptionPageEntryVisibleProvider), isTrue);
     },
   );
@@ -598,7 +636,7 @@ void main() {
       expect(await play.buy(SubscriptionPageType.page, fresh), isFalse);
       billing.offer = 'welcome';
       expect(await play.buy(SubscriptionPageType.page, fresh), isTrue);
-      expect(billing.launched?.offerToken, 'token-5990000');
+      expect(billing.launched?.offerToken, 'token-monthly-5990000');
       expect(billing.launched?.applicationUserName, 'owner-ref');
     },
   );

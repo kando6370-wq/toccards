@@ -12,6 +12,14 @@ Linux kd201 的 `development` 使用独立 PostgreSQL。Cloudflare 的 `producti
 
 Pub/Sub 推送到 `POST /api/v1/google-play/notifications`。每个环境配置 `GOOGLE_PLAY_PUSH_AUDIENCE`、`GOOGLE_PLAY_PUSH_EMAIL`、`GOOGLE_PLAY_PUSH_SUBSCRIPTION` 和 `GOOGLE_PLAY_TOPIC`。服务端验证 Google 签名、受众、服务账号、订阅名和 package，以 topic 和消息 ID 去重。测试消息只验通道，退款审核消息单独隔离。已支持的订阅事件和订阅商品的作废事件触发商店回查。作废回扫按页保存进度，完成时间窗后保留一天重叠范围。已绑定的过期 token 可以凭真实订单号补账。生产回查、测试下单和价格配置需使用对应环境的授权账号。
 
+### dev 周订阅与年订阅（2026-12-02）
+
+Google Play 回读 `com.kando.kandoApp.beta` 的 `cardai.dev`，`cardai-dev-weekly-auto-v2` 为 `ACTIVE / P1W`，`cardai-dev-yearly-auto-v2` 为 `ACTIVE / P1Y`。美国区分别为每周 USD 4.99、每年 USD 69.99。旧的两个 `-auto` 方案均为 `INACTIVE / P1M`。其他地区以 Play 设备报价为准。
+
+Page、Modal 各自优先采用已启用的配置。无配置时仅使用对应环境的两个无优惠基础方案，付款前复核当前账号、本位置的方案和全部价格阶段。服务端对兜底方案精确匹配环境、包名、商品、基础方案及空优惠 ID。旧方案和单独优惠依原商品准入规则验单与恢复。收入事件仍依赖商品绑定。
+
+在 kd201，开启开发安装豁免的 beta 侧载包可测试免费皇冠、Performance 锁定、一个自定义收藏夹和相机／相册共用的 10 次成功扫描。测试标志仅用于对新版侧载会话施加限制。已登记的存量用户继续使用原资格。真实结算需要可信 Play 构建及已启用的新售和计费开关，测试交易还需已登记的账号空间。2026-12-02 回查时，rollout、测试空间与可信构建均为空，Play Integrity 包名、证书与服务账号尚待配置。
+
 ### 后台查询通知
 
 在「数据统计」分别打开「苹果通知消息」和「谷歌通知消息」。谷歌通知可按 UID、原始交易 ID、订单 ID、SKU、消息类别、通知类型、环境、处理状态、消息 ID 和 UTC 创建时间查询，默认查看正式购买。原始交易 ID 取同一购买链最早已核实的订单。详情分别展示原始交易 ID、通知携带的订单 ID 和该购买最近的订单。订单 ID 还可匹配同一购买凭证的已核实关联订单。业务环境和包名由当前 API 决定，筛选选项、分页、详情和重试均限定在该范围。通道测试和环境未核实的通知可通过环境筛选查询。

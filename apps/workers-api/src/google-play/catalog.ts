@@ -3,6 +3,17 @@ import { isRecord } from "../subscription-config/model";
 import type { PlayPlan } from "./purchases";
 import { PlayError, publisher } from "./publisher";
 
+// Permanent base-plan admission is limited to these two store applications. Other SKUs require Admin approval.
+export function baselinePlayPlans(scope: string): PlayPlan[] {
+  if (scope === "development:google_play:com.kando.kandoApp.beta") {
+    return ["cardai-dev-weekly-auto-v2", "cardai-dev-yearly-auto-v2"].map(base_plan_id => ({ product_id:"cardai.dev", base_plan_id, offer_id:"" }));
+  }
+  if (scope === "production:google_play:com.cardai.tcg") {
+    return ["cardai-weekly", "cardai-yearly"].map(base_plan_id => ({ product_id:"cardai.pro", base_plan_id, offer_id:"" }));
+  }
+  return [];
+}
+
 export function planKey(p: PlayPlan) { return JSON.stringify([p.product_id, p.base_plan_id, p.offer_id]); }
 export function parsePlan(input: unknown): PlayPlan | null {
   if (!isRecord(input) || typeof input.product_id !== "string" || !/^[a-z0-9][a-z0-9._]{0,149}$/.test(input.product_id) ||

@@ -28,7 +28,7 @@ const freeLaunch: PlayAccess = {
   auto_renew: null, product_id: null, cohort: null,
 };
 
-export async function googlePlayAccess(env: Env, owner: AuthenticatedOwner, now = new Date()): Promise<PlayAccess> {
+export async function googlePlayAccess(env: Env, owner: AuthenticatedOwner, headers?: Headers, now = new Date()): Promise<PlayAccess> {
   if (owner.platform !== "android") throw new Error("Android session required");
   const scope = googlePlayScope(env);
   if (!scope) return freeLaunch;
@@ -51,12 +51,18 @@ export async function googlePlayAccess(env: Env, owner: AuthenticatedOwner, now 
     .first<{minimum_build: number | null; version_code: number | null; sales_enabled: boolean; metering_enabled: boolean;
       legacy: boolean; expires_at: string | null; auto_renew: boolean | null; product_id: string | null}>();
   if (!row) throw new Error("Unable to read Android access policy");
-  const metered = row.metering_enabled && !row.legacy && row.minimum_build !== null &&
+  const licensedMetering = row.metering_enabled && !row.legacy && row.minimum_build !== null &&
     row.version_code !== null && row.version_code >= row.minimum_build;
+  // New sideloaded dev clients can exercise the same limits. Only a Play-verified build can open checkout.
+  const devMetering = scope === "development:google_play:com.kando.kandoApp.beta" &&
+    env.ANDROID_INTEGRITY_ALLOW_DEVELOPMENT === "true" && headers?.get("X-Play-Dev-Metering") === "1" &&
+    !row.legacy && row.version_code === null && (row.minimum_build === null || row.metering_enabled);
+  const metered = licensedMetering || devMetering;
+  const canPurchase = Boolean(licensedMetering && row.sales_enabled && !row.product_id);
   return {
     access_policy: row.legacy ? "legacy_free" : metered ? "metered" : "free_launch",
-    verified_build: row.version_code, sales_available: Boolean(metered && row.sales_enabled && !row.product_id),
-    can_purchase: Boolean(metered && !row.product_id && row.sales_enabled),
+    verified_build: row.version_code, sales_available: canPurchase,
+    can_purchase: canPurchase,
     premium: row.product_id !== null, expires_at: row.expires_at, auto_renew: row.auto_renew,
     product_id: row.product_id, cohort: metered ? scope : null,
   };

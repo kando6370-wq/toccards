@@ -2103,8 +2103,8 @@ class _OfflinePlanTile extends StatelessWidget {
                                 alignment: Alignment.centerRight,
                                 child: Text(
                                   sku.offlineTrial
-                                      ? 'Then ${sku.offlinePrice ?? ''}'
-                                      : sku.offlinePrice ?? '',
+                                      ? 'Then ${sku.offlinePrice ?? 'Price unavailable'}'
+                                      : sku.offlinePrice ?? 'Price unavailable',
                                   maxLines: 1,
                                   softWrap: false,
                                   style: const TextStyle(
