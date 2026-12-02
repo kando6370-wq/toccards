@@ -2,12 +2,25 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart' as picker;
 import 'package:kando_app/features/auth/auth_models.dart';
 import 'package:kando_app/features/scan/scan_result_source.dart';
 import 'package:kando_app/shared/scan/scan_api_client.dart';
 import 'package:kando_app/shared/scan/scan_card_recognizer.dart';
 
 void main() {
+  test('the final gallery queue slot can be cancelled and used again', () async {
+    final native = _SingleGalleryPicker();
+    final gallery = ImagePickerScanImagePicker(imagePicker: native);
+    expect(await gallery.pickMany(ScanImageSource.gallery, limit: 1), isEmpty);
+
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    native.selection = picker.XFile.fromData(bytes, path: 'last-card.jpg');
+    final images = await gallery.pickMany(ScanImageSource.gallery, limit: 1);
+    expect(images.single.fileName, 'last-card.jpg');
+    expect(images.single.bytes, bytes);
+  });
+
   test('photo sends the cropped-card OCR text with the pHash result', () async {
     final api = _FakeScanApi(_matchedRecognition);
     final picker = _FakeScanImagePicker();
@@ -547,6 +560,24 @@ const _reservedQuota = ScanQuotaDto(
   remaining: 9,
   unlimited: false,
 );
+
+class _SingleGalleryPicker extends picker.ImagePicker {
+  picker.XFile? selection;
+
+  @override
+  Future<picker.XFile?> pickImage({
+    required picker.ImageSource source,
+    double? maxWidth,
+    double? maxHeight,
+    int? imageQuality,
+    picker.CameraDevice preferredCameraDevice = picker.CameraDevice.rear,
+    bool requestFullMetadata = true,
+  }) async {
+    expect(source, picker.ImageSource.gallery);
+    expect(requestFullMetadata, isFalse);
+    return selection;
+  }
+}
 
 class _FakeScanImagePicker implements ScanImagePicker {
   _FakeScanImagePicker({this.cancelled = false, this.batchCount = 1});

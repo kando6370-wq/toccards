@@ -238,6 +238,11 @@ class ImagePickerScanImagePicker implements StreamingScanImagePicker {
         'Only gallery supports batches.',
       );
     }
+    if (limit == 1) {
+      final image = await pick(source);
+      if (image != null) onImage(image);
+      return;
+    }
     final images = await _imagePicker.pickMultiImage(
       requestFullMetadata: false,
       limit: limit,
