@@ -1,4 +1,5 @@
 export type PageType = "page" | "modal";
+export type ConfigStore = "apple" | "google-play";
 export type ProductType = "subscription" | "non_consumable";
 export type PriceMode = "actual" | "weekly";
 export type PriceDisplayMode = PriceMode | "weekly_only" | "hidden";
@@ -86,13 +87,19 @@ export function productMap(catalogs: Catalogs): Map<string, CatalogProduct> {
 export function productLabel(product: CatalogProduct): string {
   return product.product_id + (product.reference_name ? " · " + product.reference_name : "") + (product.has_free_trial ? " · 带免费试用" : "");
 }
-export function trialPairValid(source: CatalogProduct | undefined, target: CatalogProduct | undefined): boolean {
-  return !!source && !!target && source.product_id !== target.product_id && source.product_type === "subscription" &&
-    !source.has_free_trial && target.product_type === "subscription" && target.has_free_trial && !!source.subscription_group_id &&
-    source.subscription_group_id === target.subscription_group_id && !!source.period && source.period === target.period &&
-    !!source.group_level && source.group_level === target.group_level;
+// Google display IDs encode subscription/basePlan/offer, with an empty offer for the base plan.
+export function playBasePlanKey(id: string): string | null {
+  const parts = id.split("/");
+  return parts.length === 3 && parts[0] && parts[1] ? `${parts[0]}/${parts[1]}/` : null;
 }
-export function availableProducts(body: EditorConfig, index: number, products: CatalogProduct[], trial = false): CatalogProduct[] {
+export function trialPairValid(source: CatalogProduct | undefined, target: CatalogProduct | undefined, store: ConfigStore = "apple"): boolean {
+  if (!source || !target || source.product_id === target.product_id || source.product_type !== "subscription" ||
+      source.has_free_trial || target.product_type !== "subscription" || !target.has_free_trial) return false;
+  if (store === "google-play") return source.state === "ACTIVE" && target.state === "ACTIVE" && playBasePlanKey(target.product_id) === source.product_id;
+  return !!source.subscription_group_id && source.subscription_group_id === target.subscription_group_id &&
+    !!source.period && source.period === target.period && !!source.group_level && source.group_level === target.group_level;
+}
+export function availableProducts(body: EditorConfig, index: number, products: CatalogProduct[], trial = false, store: ConfigStore = "apple"): CatalogProduct[] {
   const sku = body.skus[index];
   const occupied = new Set(body.skus.flatMap((item, i) => [
     ...(!trial && i === index ? [] : [item.product_id]),
@@ -100,12 +107,12 @@ export function availableProducts(body: EditorConfig, index: number, products: C
   ]).filter(Boolean));
   const source = products.find((product) => product.product_id === sku.product_id);
   return products.filter((product) => !occupied.has(product.product_id) &&
-    (trial ? trialPairValid(source, product) : product.product_type === sku.product_type));
+    (trial ? trialPairValid(source, product, store) : product.product_type === sku.product_type));
 }
-export function changeProduct(sku: EditorSku, productId: string, products: Map<string, CatalogProduct>, type = sku.product_type): EditorSku {
+export function changeProduct(sku: EditorSku, productId: string, products: Map<string, CatalogProduct>, type = sku.product_type, store: ConfigStore = "apple"): EditorSku {
   const changedType = type !== sku.product_type;
   const product = products.get(productId);
-  const invalidTrial = changedType || (!!sku.trial?.product_id && !trialPairValid(product, products.get(sku.trial.product_id)));
+  const invalidTrial = changedType || (!!sku.trial?.product_id && !trialPairValid(product, products.get(sku.trial.product_id), store));
   const resetWeekly = type === "non_consumable" || (product && !["ONE_WEEK", "ONE_MONTH", "THREE_MONTHS", "ONE_YEAR"].includes(product.period ?? ""));
   const resetInheritedTrialWeeklyOnly = resetWeekly && sku.trial?.weekly_only && !sku.trial.price_mode;
   return { ...sku, product_type: type, product_id: changedType ? "" : productId,
@@ -138,7 +145,7 @@ export function moveSku(body: EditorConfig, index: number, delta: -1 | 1): Edito
   return { ...body, skus };
 }
 
-export function validateEditor(body: EditorConfig, catalogs: Catalogs, enabled = false): FieldIssue[] {
+export function validateEditor(body: EditorConfig, catalogs: Catalogs, enabled = false, store: ConfigStore = "apple"): FieldIssue[] {
   const issues: FieldIssue[] = [];
   const issue = (path: string, message: string) => { issues.push({ path, message }); };
   const text = (value: string, path: string, label: string, max: number, required = false) => {
@@ -192,7 +199,7 @@ export function validateEditor(body: EditorConfig, catalogs: Catalogs, enabled =
     if (sku.trial?.weekly_only && (sku.trial.price_mode ?? sku.price_mode) !== "weekly") issue(path + "trial.price_mode", "只展示周均价需选择周均价格模式");
     if (sku.trial?.product_id) {
       const target = products.get(sku.trial.product_id);
-      if (catalogs.subscription.status === "loaded" && !trialPairValid(product, target)) issue(path + "trial.product_id", "试用目标须同组、同周期、同等级，源不带试用且目标有免费试用");
+      if (catalogs.subscription.status === "loaded" && !trialPairValid(product, target, store)) issue(path + "trial.product_id", store === "google-play" ? "请选择当前基础方案下已启用且带免费试用阶段的优惠" : "试用目标须同组、同周期、同等级，源不带试用且目标有免费试用");
       if ((sku.trial.price_mode ?? sku.price_mode) === "weekly" && catalogs.subscription.status === "loaded" && !["ONE_WEEK", "ONE_MONTH", "THREE_MONTHS", "ONE_YEAR"].includes(target?.period ?? "")) issue(path + "trial.price_mode", "该商品周期不支持折算周均参考价");
       if (body.trial_enabled) {
         copy(sku.trial, path + "trial.");

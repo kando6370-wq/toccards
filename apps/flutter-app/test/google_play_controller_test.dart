@@ -21,6 +21,7 @@ import 'package:kando_app/features/subscription/scan_quota_controller.dart';
 import 'package:kando_app/features/auth/auth_controller.dart';
 import 'package:kando_app/features/auth/auth_models.dart';
 import 'package:kando_app/features/subscription/google_play_controller.dart';
+import 'package:kando_app/features/subscription/google_play_display.dart';
 import 'package:kando_app/features/subscription/subscription_display_config.dart';
 import 'package:kando_app/features/subscription/subscription_navigation.dart';
 import 'package:kando_app/features/subscription/subscription_controller.dart';
@@ -32,6 +33,7 @@ import 'package:kando_app/shared/portfolio/portfolio_api_client.dart';
 import 'package:kando_app/shared/portfolio/portfolio_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'subscription_display_fixtures.dart' show displayCopyDto, displayDto;
 import 'support/home_fixture_asset_bundle.dart';
 import 'support/in_memory_auth_storage.dart';
 import 'support/mock_home_repository.dart';
@@ -60,6 +62,7 @@ class _Billing extends InAppPurchasePlatform {
   final periods = <String, String>{};
   final queried = <Set<String>>[];
   String? offer = 'welcome';
+  List<SubscriptionOfferDetailsWrapper>? storeOffers;
   List<String> basePlans = ['monthly'];
   GooglePlayPurchaseParam? launched;
   @override
@@ -73,7 +76,7 @@ class _Billing extends InAppPurchasePlatform {
       productId: productId,
       productType: ProductType.subs,
       title: 'Premium',
-      subscriptionOfferDetails: [
+      subscriptionOfferDetails: storeOffers ?? [
         for (final basePlan in basePlans)
           SubscriptionOfferDetailsWrapper(
             basePlanId: basePlan,
@@ -115,6 +118,7 @@ class _Server implements HttpClientAdapter {
       report = false,
       acknowledgeFailed = false;
   String? unavailablePlacement;
+  Map<String, Object?>? editorConfig;
   bool policyUnavailable = false;
   int performanceReads = 0;
   final catalogs = <String>[];
@@ -167,7 +171,7 @@ class _Server implements HttpClientAdapter {
         'products': admitted,
         'config': !published
             ? null
-            : {
+            : editorConfig ?? {
                 'title': 'Premium',
                 'plans': [
                   {
@@ -618,6 +622,124 @@ void main() {
       expect(container.read(subscriptionPageEntryVisibleProvider), isTrue);
     },
   );
+
+  for (final placement in SubscriptionPageType.values) {
+    test(
+      'Play trial switch uses only the current account offer on its own base plan: $placement',
+      () async {
+        final play = await controller();
+        SubscriptionOfferDetailsWrapper quote(
+          String base,
+          String? id, {
+          bool free = false,
+        }) => SubscriptionOfferDetailsWrapper(
+          basePlanId: base,
+          offerId: id,
+          offerIdToken: 'token-$base-$id',
+          offerTags: [],
+          pricingPhases: [
+            if (id != null)
+              PricingPhaseWrapper(
+                billingCycleCount: placement == SubscriptionPageType.modal
+                    ? 0
+                    : 1,
+                billingPeriod: 'P3D',
+                formattedPrice: free ? 'Free' : r'$0.99',
+                priceAmountMicros: free ? 0 : 990000,
+                priceCurrencyCode: 'USD',
+                recurrenceMode: placement == SubscriptionPageType.modal
+                    ? RecurrenceMode.nonRecurring
+                    : RecurrenceMode.finiteRecurring,
+              ),
+            const PricingPhaseWrapper(
+              billingCycleCount: 0,
+              billingPeriod: 'P1W',
+              formattedPrice: r'$4.99',
+              priceAmountMicros: 4990000,
+              priceCurrencyCode: 'USD',
+              recurrenceMode: RecurrenceMode.infiniteRecurring,
+            ),
+          ],
+        );
+        billing.storeOffers = [
+          quote('weekly', null),
+          quote('weekly', 'trial', free: true),
+          quote('weekly', 'discount'),
+          quote('weekly-plus', 'trial', free: true),
+        ];
+        final sku = {
+          ...displayCopyDto(),
+          'product_type': 'subscription',
+          'price_mode': 'actual',
+          'is_default': true,
+        };
+        void configure(String source, String target) {
+          server.editorConfig = {
+            'title': 'Premium',
+            'plans': [
+              for (final id in [source, target])
+                {
+                  'product_id': 'premium',
+                  'base_plan_id': id.split('/')[0],
+                  'offer_id': id.split('/')[1],
+                  'label': 'Premium',
+                  'is_default': id == source,
+                },
+            ],
+            'display': {
+              ...displayDto(),
+              'page_type': placement.name,
+              'trial_enabled': true,
+              'trial_toggle_text': 'Try free',
+              'skus': [
+                {
+                  ...sku,
+                  'product_id': 'premium/$source',
+                  'trial': {
+                    ...displayCopyDto(),
+                    'product_id': 'premium/$target',
+                  },
+                },
+              ],
+            },
+          };
+        }
+
+        final display = container.read(playSubscriptionDisplayFactoryProvider)(
+          placement,
+        );
+        addTearDown(display.dispose);
+        configure('weekly/discount', 'weekly/trial');
+        await display.load();
+        expect(display.showTrialSwitch, isFalse);
+        configure('weekly/', 'weekly-plus/trial');
+        await display.load(refreshConfig: true);
+        expect(display.showTrialSwitch, isFalse);
+        configure('weekly/', 'weekly/discount');
+        await display.load(refreshConfig: true);
+        expect(display.showTrialSwitch, isFalse);
+        configure('weekly/', 'weekly/trial');
+        await display.load(refreshConfig: true);
+        expect(display.showTrialSwitch, isTrue);
+        display.toggleTrial(true);
+        final selected =
+            (await display.confirmPurchase())!.storeData as PlayChoice;
+        expect(selected.terms, contains('Free for 3 days'));
+        expect(await play.buy(placement, selected), isTrue);
+        expect(billing.launched?.offerToken, 'token-weekly-trial');
+        billing.storeOffers!.removeWhere(
+          (o) => o.basePlanId == 'weekly' && o.offerId == 'trial',
+        );
+        billing.launched = null;
+        expect(await play.buy(placement, selected), isFalse);
+        expect(billing.launched, isNull);
+        expect(await display.confirmPurchase(), isNull);
+        display.toggleTrial(false);
+        expect(display.showTrialSwitch, isFalse);
+        expect(display.selectedCard?.product.id, 'premium/weekly/');
+      },
+    );
+  }
 
   test(
     'Play charges only after reconfirming the current account offer and price',

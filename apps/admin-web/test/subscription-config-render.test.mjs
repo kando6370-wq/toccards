@@ -61,6 +61,24 @@ test("the editor blocks adding at three cards and permits adding after removal w
   }
 });
 
+test("the Play editor asks for the base plan and Offer ID on both placements", () => {
+  for (const page of ["page", "modal"]) {
+    initialEditor = editorFixture();
+    initialEditor.body.page_type = page;
+    initialEditor.body.skus[0].product_id = "";
+    initialEditor.body.skus[0].trial = null;
+    try {
+      const html = renderToStaticMarkup(React.createElement(module.exports.default, {
+        store: "google-play", request: async () => {}, accountKey: "play-test", registerLeaveGuard: () => {},
+      }));
+      assert.ok(html.includes("关联免费试用优惠"));
+      assert.ok(html.includes("优惠 ID（Offer ID）"));
+      assert.ok(html.includes("请先选择基础方案"));
+      assert.doesNotMatch(html, /关联试用 SKU|试用 Product ID|同等级/);
+    } finally { initialEditor = null; }
+  }
+});
+
 test("base and linked trial show the hidden-price choice, with trial pricing before its name", () => {
   const editor = editorFixture();
   editor.body.skus[0].hide_price = true;
