@@ -80,11 +80,11 @@ Android 的 Firebase 收入使用 Play 与 Analytics 的自动集成。Flutter �
 
 此前编辑器、服务端和 Flutter 都按 Apple 的订阅组、周期及等级判断试用，导致 Play 折扣优惠也能作为关联起点。现在保存和启用均按 Play 实时目录校验。Android 只在当前账号的商店报价包含所关联的免费阶段时显示试用开关，结算再次核对报价并使用 Google 返回的优惠令牌。iOS 按 StoreKit 商品所在组、周期、等级和免费试用信息匹配。
 
-12 月 2 日通过 kd201 的 dev 凭据只读回查 `cardai.dev`，周基础方案 `cardai-dev-weekly-auto-v2` 有一个草稿优惠 `trial-3days`，年基础方案 `cardai-dev-yearly-auto-v2` 的优惠列表为空。周方案在 Play Console 启用该优惠后可刷新后台商品目录，用符合条件的测试账号验收实际试用。
+12 月 2 日通过 kd201 只读复查 `cardai.dev`，周基础方案 `cardai-dev-weekly-auto-v2` 的 `trial-3days` 已从草稿变为 `ACTIVE`，首阶段免费 3 天，覆盖香港在内的 174 个地区。年基础方案 `cardai-dev-yearly-auto-v2` 的优惠列表为空。用 `2ea65df0` 的 Admin 候选筛选和 API 校验读取这份真实目录，Page 和 Modal 均能选中周方案试用，均拒绝把该优惠关联到年方案。
 
 本地回归先复现了合法优惠缺少 Apple 等级时被拒，以及 App 允许从折扣优惠再关联试用。修复后，实际 Admin dev 构建配合本地目录样例在浏览器验证了周方案的空状态、刷新后选择 `trial-3days`，以及切换到年方案时清除同名关联。代码复核覆盖 Page/Modal 的保存、启用、商品准入和支付前报价复查。内存 PostgreSQL 集成测试覆盖优惠在启用前失效，Flutter 测试覆盖当前账号失去优惠后的结账拦截和 iOS 试用回归。
 
-使用 Node 22.23.4 和 Flutter 3.47.9，本地 Admin `node --test test/*.test.mjs` 通过 104 项，Workers 的 `src/subscription-config`、`src/google-play`、`src/entitlements` 通过 223 项，Flutter 的 Google Play、订阅展示、启动、平台策略及恢复相关 7 个测试文件通过 147 项。两项 `tsc --noEmit`、依赖方向检查、Admin dev 构建和 `flutter analyze --no-pub` 均通过。实际免费试用交易待优惠启用后由符合资格的 Play 账号验收。
+使用 Node 22.23.4 和 Flutter 3.47.9，本地 Admin `node --test test/*.test.mjs` 通过 104 项，Workers 的 `src/subscription-config`、`src/google-play`、`src/entitlements` 通过 223 项，Flutter 的 Google Play、订阅展示、启动、平台策略及恢复相关 7 个测试文件通过 147 项。两项 `tsc --noEmit`、依赖方向检查、Admin dev 构建和 `flutter analyze --no-pub` 均通过。kd201 的 Page 和 Modal 均无生效配置，商品准入、计费批次、可信构建会话和测试账号空间记录均为 0。真机免费试用交易待 dev 配置 Play Integrity、开放测试购买并登记测试账号后验收。
 
 ### 2026-11-30 本地验证
 
