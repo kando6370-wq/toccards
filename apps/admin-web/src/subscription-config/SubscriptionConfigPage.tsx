@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRequestId } from "../request-id";
 import {
   MAX_DISPLAY_SKUS, MAX_SINGULAR_EVENT_NAME_LENGTH, PAGE_LABELS, admissionMessage, isSingularEventName, availableProducts, blankSku, changeProduct, changeTrialProduct, editorFromRecord, emptyCopy,
-  moveSku, newEditor, priceDisplayMode, changePriceDisplayMode, changeTrialPriceDisplayMode, productLabel, productMap, removeSku, subscriptionErrorMessage, toDisplayConfig,
-  unlinkTrial, validateEditor,
+  moveSku, newEditor, priceDisplayMode, changePriceDisplayMode, changeTrialPriceDisplayMode, playBasePlanKey, productLabel, productMap, removeSku, subscriptionErrorMessage, toDisplayConfig,
+  trialPairValid, unlinkTrial, validateEditor,
 } from "./model";
-import type { Catalog, CatalogProduct, Catalogs, ConfigList, ConfigRecord, CopyFields, Editor, EditorConfig, FieldIssue, PriceDisplayMode, ProductType, SubscriptionRequest } from "./model";
+import type { Catalog, CatalogProduct, Catalogs, ConfigList, ConfigRecord, ConfigStore, CopyFields, Editor, EditorConfig, FieldIssue, PriceDisplayMode, ProductType, SubscriptionRequest } from "./model";
 import { SubscriptionMutation } from "./mutation";
 import type { MutationFailure, MutationState, PendingOperation } from "./mutation";
 import "./SubscriptionConfigPage.css";
@@ -15,10 +15,11 @@ import "./SubscriptionConfigPage.css";
 const { Text, Title } = Typography;
 const emptyCatalogs = (): Catalogs => ({ subscription: { status: "idle", products: [] }, non_consumable: { status: "idle", products: [] } });
 type LeaveGuard = () => Promise<boolean>;
-type Props = { store?: "apple" | "google-play"; request: SubscriptionRequest; accountKey: string; registerLeaveGuard: (guard: LeaveGuard | null) => void };
+type Props = { store?: ConfigStore; request: SubscriptionRequest; accountKey: string; registerLeaveGuard: (guard: LeaveGuard | null) => void };
 
 export default function SubscriptionConfigPage({ request, accountKey, registerLeaveGuard, store = "apple" }: Props) {
   const isPlay = store === "google-play";
+  const trialLabel = isPlay ? "优惠 ID（Offer ID）" : "试用 Product ID";
   const storeName = isPlay ? "Google Play" : "Apple";
   const [modal, modalContext] = Modal.useModal();
   const coordinator = useMemo(() => new SubscriptionMutation({ request, key: "kando.subscription.pending." + accountKey,
@@ -51,7 +52,7 @@ export default function SubscriptionConfigPage({ request, accountKey, registerLe
   const locked = coordinator.blocked;
   const busy = mutation.phase === "submitting" || mutation.phase === "checking";
   const dirty = !!editor && JSON.stringify(editor.body) !== baseline.current;
-  const issues = useMemo(() => [...(editor && validationActive ? validateEditor(editor.body, catalogs, editor.enabled) : []), ...serverIssues], [editor, catalogs, validationActive, serverIssues]);
+  const issues = useMemo(() => [...(editor && validationActive ? validateEditor(editor.body, catalogs, editor.enabled, store) : []), ...serverIssues], [editor, catalogs, validationActive, serverIssues, store]);
 
   const confirm = useCallback((title: string, content: string) => new Promise<boolean>((resolve) => {
     modal.confirm({ title, content, okText: "确认", cancelText: "取消", onOk: () => { resolve(true); }, onCancel: () => { resolve(false); } });
@@ -193,7 +194,7 @@ export default function SubscriptionConfigPage({ request, accountKey, registerLe
   const save = () => {
     if (!editor || locked) return;
     setValidationActive(true); setServerIssues([]); setOperationError(null);
-    const nextIssues = validateEditor(editor.body, catalogs, editor.enabled);
+    const nextIssues = validateEditor(editor.body, catalogs, editor.enabled, store);
     if (nextIssues.length) { message.warning("请先修正配置校验错误"); return; }
     const operation: PendingOperation = { version: 1, kind: editor.id ? "save" : "create",
       path: "/subscription-configs" + (editor.id ? "/" + editor.id : ""), method: editor.id ? "PUT" : "POST",
@@ -280,19 +281,29 @@ export default function SubscriptionConfigPage({ request, accountKey, registerLe
           <Field label="页面类型" path="page_type" issues={issues} required><Select aria-label="页面类型" placeholder="请选择" value={editor.body.page_type || undefined} disabled={locked || editor.enabled} options={Object.entries(PAGE_LABELS).map(([value, label]) => ({ value, label }))} onChange={(value) => updateBody((body) => ({ ...body, page_type: value }))} /></Field>
         </div>{editor.enabled && <Text type="secondary">当前配置已生效，保存后用于后续读取；修改页面类型前须先在列表关闭。</Text>}</section>
         <section className="subscription-form-section"><Title level={5}>试用切换设置</Title>
-          <Field label="启用试用切换" path="trial_enabled" issues={issues}><Checkbox checked={editor.body.trial_enabled} onChange={(event) => updateBody((body) => ({ ...body, trial_enabled: event.target.checked }))}>为普通订阅配置关联试用</Checkbox></Field>
+          <Field label="启用试用切换" path="trial_enabled" issues={issues}><Checkbox checked={editor.body.trial_enabled} onChange={(event) => updateBody((body) => ({ ...body, trial_enabled: event.target.checked }))}>{isPlay ? "为基础方案关联免费试用优惠" : "为普通订阅配置关联试用"}</Checkbox></Field>
           {editor.body.trial_enabled && <Field label="试用开关文案" path="trial_toggle_text" issues={issues} required><Input aria-label="试用开关文案" value={editor.body.trial_toggle_text} maxLength={100} showCount onChange={(event) => updateBody((body) => ({ ...body, trial_toggle_text: event.target.value }))} /></Field>}
-          <Text type="secondary">客户端开关默认关闭。关系须同组、同周期、同等级；独立试用商品无需关联。{isPlay ? "实际试用报价由当前 Google Play 账号决定。" : "App 按 StoreKit 返回的免费试用条款展示。"}</Text>
+          <Text type="secondary">客户端开关默认关闭。{isPlay ? "每个基础方案只能关联本方案下的免费试用优惠。App 按当前 Google Play 账号可用的报价展示试用。" : "关系须同组、同周期、同等级；独立试用商品无需关联。App 按 StoreKit 返回的免费试用条款展示。"}</Text>
         </section>
         <section className="subscription-form-section"><div className="panel-heading"><Title level={5}>页面展示 SKU</Title><Button disabled={locked || editor.body.skus.length >= MAX_DISPLAY_SKUS} onClick={() => updateBody((body) => body.skus.length >= MAX_DISPLAY_SKUS ? body : { ...body, skus: [...body.skus, blankSku(createRequestId())] })}>＋ 增加 SKU</Button></div>
-          <Field label="默认项与商品数量" path="skus" issues={issues}><Text type="secondary">页面展示 SKU 最少 1 个，最多 {MAX_DISPLAY_SKUS} 个，必须且只能选择一个默认项；关联试用 SKU 不占名额，独立展示的试用 SKU 计入数量。</Text></Field>
+          <Field label="默认项与商品数量" path="skus" issues={issues}><Text type="secondary">页面展示 SKU 最少 1 个，最多 {MAX_DISPLAY_SKUS} 个，必须且只能选择一个默认项。{isPlay ? "关联优惠不占名额，独立展示的优惠计入数量。" : "关联试用 SKU 不占名额，独立展示的试用 SKU 计入数量。"}</Text></Field>
           {editor.body.skus.map((sku, index) => {
             const path = "skus." + index + ".";
             const product = products.get(sku.product_id);
             const catalog = catalogs[sku.product_type];
             const displayOptions = availableProducts(editor.body, index, catalog.products);
-            const trialOptions = availableProducts(editor.body, index, catalogs.subscription.products, true);
+            const trialOptions = availableProducts(editor.body, index, catalogs.subscription.products, true, store);
             const trial = sku.trial ?? { ...emptyCopy(), product_id: "" };
+            const isBasePlan = !!product && playBasePlanKey(product.product_id) === product.product_id;
+            let emptyTrialHint = "";
+            if (catalogs.subscription.status === "loaded" && !trialOptions.length && !trial.product_id) {
+              if (!isPlay) emptyTrialHint = "没有同周期、同等级且未占用的免费试用商品。";
+              else if (sku.product_id && !product) emptyTrialHint = "原方案已不在当前目录，请重新选择基础方案。";
+              else if (product && !isBasePlan) emptyTrialHint = "当前选中的是优惠。请选择基础方案后再关联免费试用。";
+              else if (isBasePlan) emptyTrialHint = catalogs.subscription.products.some(p => trialPairValid(product, p, store))
+                ? "这个基础方案的免费试用优惠已被本配置中的其他卡片占用。"
+                : "这个基础方案没有已启用的免费试用优惠。请在 Play Console 中为此方案启用含免费试用阶段的优惠，然后刷新商品。";
+            }
             const hasRelation = !!sku.trial?.product_id || sku.needs_trial_repair;
             return <article className="subscription-sku-card" key={sku.key} aria-label={`页面展示 SKU ${index + 1}`}>
               <header className="subscription-sku-header"><strong>页面展示 SKU {index + 1}</strong><Space size={4}>
@@ -300,8 +311,8 @@ export default function SubscriptionConfigPage({ request, accountKey, registerLe
                 <Button aria-label={`下移 SKU ${index + 1}`} disabled={locked || index === editor.body.skus.length - 1} onClick={() => updateBody((body) => moveSku(body, index, 1))}>↓</Button>
                 <Button danger disabled={locked} onClick={() => void removeRelation(index, true)}>移除</Button>
               </Space></header>
-              <Field label="商品类型" path={path + "product_type"} issues={issues} required><Radio.Group value={sku.product_type} onChange={(event) => updateSku(index, (item) => changeProduct(item, "", products, event.target.value))} options={[{ value: "subscription", label: "订阅" }, { value: "non_consumable", label: "一次性购买" }]} /></Field>
-              <Field label="Product ID" path={path + "product_id"} issues={issues} required><Select aria-label={`SKU ${index + 1} Product ID`} className="subscription-product-select" value={sku.product_id || undefined} placeholder="请选择商品" disabled={locked || catalog.status !== "loaded"} options={productOptions(displayOptions, sku.product_id, products)} onChange={(value) => updateSku(index, (item) => changeProduct(item, value, products))} /></Field>
+              <Field label="商品类型" path={path + "product_type"} issues={issues} required><Radio.Group value={sku.product_type} onChange={(event) => updateSku(index, (item) => changeProduct(item, "", products, event.target.value, store))} options={[{ value: "subscription", label: "订阅" }, { value: "non_consumable", label: "一次性购买" }]} /></Field>
+              <Field label={isPlay && sku.product_type === "subscription" ? "订阅 / 基础方案 / 优惠" : "Product ID"} path={path + "product_id"} issues={issues} required><Select aria-label={`SKU ${index + 1} Product ID`} className="subscription-product-select" value={sku.product_id || undefined} placeholder="请选择商品" disabled={locked || catalog.status !== "loaded"} options={productOptions(displayOptions, sku.product_id, products)} onChange={(value) => updateSku(index, (item) => changeProduct(item, value, products, item.product_type, store))} /></Field>
               <CatalogFeedback state={catalog} type={sku.product_type} disabled={locked} reload={() => void loadCatalog(sku.product_type)} />
               {product && !product.admission.admitted && <Alert type="warning" showIcon message="该商品尚未完成系统准入" description={admissionMessage(product.admission.reasons) + "。可准备不生效配置，不能启用。"} />}
               {product && catalog.can_approve && <Button disabled={locked || catalog.status !== "loaded"} onClick={() => openApproval(product)}>审核商品准入</Button>}
@@ -309,19 +320,20 @@ export default function SubscriptionConfigPage({ request, accountKey, registerLe
                 <Field label="价格展示方式" path={path + "price_mode"} issues={issues}><Select aria-label={`SKU ${index + 1} 价格展示方式`} value={priceDisplayMode(sku)} options={[{ value: "actual", label: "实际周期价格" }, { value: "weekly", label: "实际周期价格 + 周均参考价", disabled: sku.product_type === "non_consumable" || !!product && !["ONE_WEEK", "ONE_MONTH", "THREE_MONTHS", "ONE_YEAR"].includes(product.period ?? "") }, { value: "weekly_only", label: "只展示周均价", disabled: sku.product_type === "non_consumable" || !!product && !["ONE_WEEK", "ONE_MONTH", "THREE_MONTHS", "ONE_YEAR"].includes(product.period ?? "") }, { value: "hidden", label: "不展示" }]} onChange={(value: PriceDisplayMode) => updateSku(index, (item) => changePriceDisplayMode(item, value))} /></Field>
                 <Field label="默认选中" path={path + "is_default"} issues={issues}><Checkbox checked={sku.is_default} onChange={(event) => updateBody((body) => ({ ...body, skus: body.skus.map((item) => ({ ...item, is_default: item.key === sku.key ? event.target.checked : event.target.checked ? false : item.is_default })) }))}>将此卡片设为默认</Checkbox></Field>
               </div>
-              <MarketingFields value={sku} prefix={path} issues={issues} onChange={(value) => updateSku(index, (item) => ({ ...item, ...value }))} />
+              <MarketingFields isPlay={isPlay} value={sku} prefix={path} issues={issues} onChange={(value) => updateSku(index, (item) => ({ ...item, ...value }))} />
               {editor.body.trial_enabled && sku.product_type === "non_consumable" && sku.needs_trial_repair && <div id={"subscription-field-" + path + "trial.product_id"}><Alert type="warning" showIcon message="商品类型已变化，请明确解除原试用关系后保存。" action={<Button disabled={locked} onClick={() => void removeRelation(index)}>解除原关系</Button>} /></div>}
               {!editor.body.trial_enabled && hasRelation && <div className="subscription-trial-section"><Tag>已保留但未启用</Tag><Text code>{trial.product_id || "原关系待调整"}</Text><Button disabled={locked} onClick={() => void removeRelation(index)}>解除试用关联</Button></div>}
-              {editor.body.trial_enabled && sku.product_type === "subscription" && (!product?.has_free_trial || hasRelation) && <div className="subscription-trial-section"><Title level={5}>关联试用 SKU</Title>
-                <Field label="试用 Product ID" path={path + "trial.product_id"} issues={issues}><Select aria-label={`SKU ${index + 1} 试用 Product ID`} allowClear value={trial.product_id || undefined} placeholder="默认不关联" disabled={locked || catalogs.subscription.status !== "loaded" || !product || product.has_free_trial}
-                  options={productOptions(trialOptions, trial.product_id, products)} onChange={(value) => { if (!value) void removeRelation(index); else updateSku(index, (item) => ({ ...item, needs_trial_repair: false, trial: changeTrialProduct(trial, value, products) })); }} /></Field>
+              {editor.body.trial_enabled && sku.product_type === "subscription" && (!product?.has_free_trial || hasRelation) && <div className="subscription-trial-section"><Title level={5}>{isPlay ? "关联免费试用优惠" : "关联试用 SKU"}</Title>
+                <Field label={trialLabel} path={path + "trial.product_id"} issues={issues}><Select aria-label={`SKU ${index + 1} ${trialLabel}`} allowClear value={trial.product_id || undefined} placeholder={isPlay && !sku.product_id ? "请先选择基础方案" : "默认不关联"} disabled={locked || catalogs.subscription.status !== "loaded" || !product || product.has_free_trial || (isPlay && !isBasePlan)}
+                  options={productOptions(trialOptions, trial.product_id, products, isPlay)} onChange={(value) => { if (!value) void removeRelation(index); else updateSku(index, (item) => ({ ...item, needs_trial_repair: false, trial: changeTrialProduct(trial, value, products) })); }} /></Field>
                 {trial.product_id && <Button disabled={locked} onClick={() => void removeRelation(index)}>解除试用关联</Button>}
                 {sku.needs_trial_repair && <Alert type="warning" message="商品已变化，请重新关联或明确解除原关系。" action={<Button disabled={locked} onClick={() => void removeRelation(index)}>解除原关系</Button>} />}
-                {catalogs.subscription.status === "loaded" && !trialOptions.length && !trial.product_id && <Text type="secondary">没有同周期、同等级且未占用的免费试用商品。</Text>}
+                {isPlay && trial.product_id && catalogs.subscription.status === "loaded" && !trialOptions.some(p => p.product_id === trial.product_id) && <Alert type="warning" showIcon message="原优惠已不可关联，请重新选择或解除试用关联。" />}
+                {emptyTrialHint && <Text type="secondary">{emptyTrialHint}</Text>}
                 {trial.product_id && <><Text type="secondary">开启试用时只替换当前卡片。试用按钮为空时回退组级文案，不继承基础按钮。</Text>
                   <Field label="价格展示方式" path={path + "trial.price_mode"} issues={issues}><Select aria-label={`SKU ${index + 1} 试用价格展示方式`} value={priceDisplayMode(sku, trial)} options={[{ value: "actual", label: "实际周期价格" }, { value: "weekly", label: "实际周期价格 + 周均参考价", disabled: !!products.get(trial.product_id) && !["ONE_WEEK", "ONE_MONTH", "THREE_MONTHS", "ONE_YEAR"].includes(products.get(trial.product_id)?.period ?? "") }, { value: "weekly_only", label: "只展示周均价", disabled: !!products.get(trial.product_id) && !["ONE_WEEK", "ONE_MONTH", "THREE_MONTHS", "ONE_YEAR"].includes(products.get(trial.product_id)?.period ?? "") }, { value: "hidden", label: "不展示" }]} onChange={(value: PriceDisplayMode) => updateSku(index, (item) => ({ ...item, trial: changeTrialPriceDisplayMode(trial, value) }))} /></Field>
-                  <MarketingFields value={trial} prefix={path + "trial."} issues={issues} trial onChange={(value) => updateSku(index, (item) => ({ ...item, trial: { ...trial, ...value } }))} />
-                  {products.get(trial.product_id) && catalogs.subscription.can_approve && <Button disabled={locked} onClick={() => openApproval(products.get(trial.product_id)!)}>审核试用商品准入</Button>}
+                  <MarketingFields isPlay={isPlay} value={trial} prefix={path + "trial."} issues={issues} trial onChange={(value) => updateSku(index, (item) => ({ ...item, trial: { ...trial, ...value } }))} />
+                  {products.get(trial.product_id) && catalogs.subscription.can_approve && <Button disabled={locked} onClick={() => openApproval(products.get(trial.product_id)!)}>{isPlay ? "审核试用优惠准入" : "审核试用商品准入"}</Button>}
                   {products.get(trial.product_id)?.admission.admitted === false && <Alert type="warning" showIcon message="试用目标尚未完成系统准入，不能作为生效购买商品。" />}</>}
               </div>}
             </article>;
@@ -346,14 +358,14 @@ function Field({ label, path, issues, required, children }: { label: string; pat
   const errors = issues.filter((issue) => issue.path === path).map((issue) => issue.message);
   return <div id={"subscription-field-" + path}><Form.Item label={label} required={required} validateStatus={errors.length ? "error" : undefined} help={errors.length ? errors.join("；") : undefined}>{children}</Form.Item></div>;
 }
-function MarketingFields({ value, prefix, issues, onChange, trial = false }: { value: CopyFields; prefix: string; issues: FieldIssue[]; trial?: boolean; onChange: (value: Partial<CopyFields>) => void }) {
+function MarketingFields({ value, prefix, issues, onChange, trial = false, isPlay }: { value: CopyFields; isPlay: boolean; prefix: string; issues: FieldIssue[]; trial?: boolean; onChange: (value: Partial<CopyFields>) => void }) {
   return <>
-    {([["name", trial ? "试用商品展示名称" : "商品展示名称", 100], ["subtitle", "名称下方副文案", 300], ["badge", "右上角角标", 100], ["price_note", "价格下方说明", 200], ["cta", "订阅按钮文案", 100]] as const).map(([key, label, max]) =>
+    {([["name", trial ? (isPlay ? "试用优惠展示名称" : "试用商品展示名称") : "商品展示名称", 100], ["subtitle", "名称下方副文案", 300], ["badge", "右上角角标", 100], ["price_note", "价格下方说明", 200], ["cta", "订阅按钮文案", 100]] as const).map(([key, label, max]) =>
       <Field key={key} label={label} path={prefix + key} issues={issues} required={key === "name"}><Input aria-label={prefix + label} value={value[key]} maxLength={max} showCount onChange={(event) => onChange({ [key]: event.target.value })} /></Field>)}
     <Field label="购买按钮上方说明方式" path={prefix + "billing_note_mode"} issues={issues}><Select aria-label={prefix + "说明方式"} value={value.billing_note_mode} options={[{ value: "custom", label: "自定义文本" }, { value: "auto", label: "自动商品说明" }]} onChange={(mode) => onChange({ billing_note_mode: mode })} /></Field>
     {value.billing_note_mode === "custom" ? <Field label="自定义按钮上方说明" path={prefix + "billing_note"} issues={issues}><Input.TextArea aria-label={prefix + "自定义说明"} value={value.billing_note} maxLength={500} showCount autoSize={{ minRows: 2, maxRows: 6 }} onChange={(event) => onChange({ billing_note: event.target.value })} /></Field>
       : <Alert type="info" showIcon message="按实际商品和资格生成说明" description="自动方式在购买按钮上方显示当前商品的真实金额与周期；免费期限只有资格确认后才展示。" />}
-    <Text type="secondary">按钮内不支持变量；自定义说明可用 {"{price}"} 表示真实周期价格。自定义文本留空时，按钮上方不显示说明；试用资格未知或无资格时显示中性标准价格说明。</Text>
+    <Text type="secondary">按钮内不支持变量；自定义说明可用 {"{price}"} 表示真实周期价格。自定义文本留空时，按钮上方不显示说明。{!isPlay && "试用资格未知或无资格时显示中性标准价格说明。"}</Text>
   </>;
 }
 function CatalogFeedback({ state, type, disabled, reload }: { state: Catalogs[ProductType]; type: ProductType; disabled: boolean; reload: () => void }) {
@@ -363,8 +375,8 @@ function CatalogFeedback({ state, type, disabled, reload }: { state: Catalogs[Pr
       : <Space wrap><Text type="secondary">{state.products.length ? label + "已读取" : "当前范围没有可配置的" + label}</Text><Button size="small" disabled={disabled} onClick={reload}>刷新商品</Button></Space>}
   </div>;
 }
-function productOptions(products: CatalogProduct[], selected: string, all: Map<string, CatalogProduct>) {
-  const options = products.map((product) => ({ value: product.product_id, label: productLabel(product), disabled: false }));
+function productOptions(products: CatalogProduct[], selected: string, all: Map<string, CatalogProduct>, showOfferId = false) {
+  const options = products.map((product) => ({ value: product.product_id, label: showOfferId ? product.product_id.split("/")[2] : productLabel(product), disabled: false }));
   if (selected && !options.some((option) => option.value === selected)) options.unshift({ value: selected, label: all.get(selected) ? productLabel(all.get(selected)!) + " · 当前不可选，请核对" : selected + " · 已保存，待商品信息恢复", disabled: true });
   return options;
 }
@@ -382,6 +394,7 @@ function serverFieldMessage(value: string): string {
     "Plan is not in the current Play catalog.": "方案不在当前应用的可售 Google Play 目录中。",
     "Product is not in the configured Apple scope or type.": "商品不在当前 App 的指定范围，或类型不匹配。",
     "Weekly reference price is not defined for this period.": "该周期不支持折算周均参考价。",
+    "Trial requires a free-trial offer on the selected Play base plan.": "请选择当前基础方案下已启用且带免费试用阶段的优惠。",
     "Trial requires a non-trial source and free-trial target in the same group, period and level.": "试用关系不满足同组、同周期、同等级及免费试用条件。",
     "Display and trial Product IDs must be unique in this configuration.": "本组展示商品与试用目标不能重复。",
     "At most 3 display SKUs are allowed.": `页面展示 SKU 最多只能配置 ${MAX_DISPLAY_SKUS} 个`,

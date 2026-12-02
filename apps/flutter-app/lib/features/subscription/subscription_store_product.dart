@@ -63,19 +63,27 @@ class SubscriptionStoreProduct {
     return normal;
   }
 
-  bool matchesTrial(SubscriptionStoreProduct target) =>
-      type == DisplayProductType.subscription &&
-      !isTrialProduct &&
-      !hasFreeTrial &&
-      target.type == DisplayProductType.subscription &&
-      target.canUseTrial &&
-      groupId != null &&
-      groupId == target.groupId &&
-      groupLevel != null &&
-      groupLevel == target.groupLevel &&
-      periodUnit == target.periodUnit &&
-      periodValue == target.periodValue &&
-      id != target.id;
+  bool matchesTrial(SubscriptionStoreProduct target) {
+    if (product.store != target.product.store ||
+        type != DisplayProductType.subscription ||
+        target.type != DisplayProductType.subscription ||
+        isTrialProduct ||
+        hasFreeTrial ||
+        !target.canUseTrial ||
+        id == target.id) {
+      return false;
+    }
+    if (product.store == SubscriptionStore.googlePlay) {
+      // PlayChoice keys are subscription/basePlan/offer. Only a base has an empty offer.
+      return id.endsWith('/') && target.id.startsWith(id);
+    }
+    return groupId != null &&
+        groupId == target.groupId &&
+        groupLevel != null &&
+        groupLevel == target.groupLevel &&
+        periodUnit == target.periodUnit &&
+        periodValue == target.periodValue;
+  }
 
   SubscriptionStoreProduct withEligibility(TrialEligibility value) =>
       SubscriptionStoreProduct(

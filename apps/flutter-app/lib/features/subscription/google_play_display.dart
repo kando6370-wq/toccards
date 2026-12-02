@@ -113,7 +113,9 @@ SubscriptionStoreProduct? playStoreProduct(PlayChoice choice) {
     return null;
   }
   final first = phases.first;
-  final trial = first.priceAmountMicros == 0
+  final trialCycles = playPhaseCycles(first);
+  final trial = offer.offerId?.isNotEmpty == true &&
+          first.priceAmountMicros == 0 && trialCycles > 0
       ? _period(first.billingPeriod)
       : null;
   final amount = renewal.priceAmountMicros / 1000000;
@@ -150,9 +152,7 @@ SubscriptionStoreProduct? playStoreProduct(PlayChoice choice) {
     fourWeekPrice: renewal.billingPeriod == 'P1M' ? reference(1, 4) : null,
     periodValue: period.$1,
     periodUnit: period.$2,
-    groupId: '${choice.product.id}/${offer.basePlanId}',
-    groupLevel: 1,
-    trialValue: trial == null ? null : trial.$1 * first.billingCycleCount,
+    trialValue: trial == null ? null : trial.$1 * trialCycles,
     trialUnit: trial?.$2,
     isTrialProduct: trial != null,
     storeBillingTerms: choice.terms,

@@ -74,6 +74,24 @@ Android 的 Firebase 收入使用 Play 与 Analytics 的自动集成。Flutter �
 
 「订阅配置 → Google Play」沿用 iOS 后台的配置列表、编辑工具栏与 SKU 卡片样式。按订阅页和订阅大弹窗分别进入编辑，选择已审批的商品、基础方案和优惠，设置展示顺序与默认项，预览后保存草稿。启用草稿和停用在列表单独操作，写操作提交原因和预期版本。商品目录仍可从 Play 手动刷新，对应的收入事件名由超级管理员审批。
 
+### Google Play 免费试用关联（2026-12-02）
+
+在订阅页或订阅大弹窗的编辑器中，开启试用切换，选择一个基础方案，再从「关联免费试用优惠」选择 Offer ID。候选来自同一订阅和基础方案，要求优惠已启用、在有效期内，且至少一个向新订阅者开放的地区有免费的首个价格阶段。纯折扣和本配置中已占用的优惠不会出现在候选中。目标以完整的 `订阅 ID/基础方案 ID/优惠 ID` 保存，切换周、年方案时须重新选择，即使两个方案用同一个 Offer ID 也不能沿用。基础方案及其关联优惠均需准入才能启用配置。
+
+此前编辑器、服务端和 Flutter 都按 Apple 的订阅组、周期及等级判断试用，导致 Play 折扣优惠也能作为关联起点。现在保存和启用均按 Play 实时目录校验。Android 只在当前账号的商店报价包含所关联的免费阶段时显示试用开关，结算再次核对报价并使用 Google 返回的优惠令牌。iOS 按 StoreKit 商品所在组、周期、等级和免费试用信息匹配。
+
+12 月 2 日通过 kd201 只读复查 `cardai.dev`，周基础方案 `cardai-dev-weekly-auto-v2` 的 `trial-3days` 已从草稿变为 `ACTIVE`，首阶段免费 3 天，覆盖香港在内的 174 个地区。年基础方案 `cardai-dev-yearly-auto-v2` 的优惠列表为空。用 `2ea65df0` 的 Admin 候选筛选和 API 校验读取这份真实目录，Page 和 Modal 均能选中周方案试用，均拒绝把该优惠关联到年方案。
+
+本地回归先复现了合法优惠缺少 Apple 等级时被拒，以及 App 允许从折扣优惠再关联试用。修复后，实际 Admin dev 构建配合本地目录样例在浏览器验证了周方案的空状态、刷新后选择 `trial-3days`，以及切换到年方案时清除同名关联。代码复核覆盖 Page/Modal 的保存、启用、商品准入和支付前报价复查。内存 PostgreSQL 集成测试覆盖优惠在启用前失效，Flutter 测试覆盖当前账号失去优惠后的结账拦截和 iOS 试用回归。
+
+使用 Node 22.23.4 和 Flutter 3.47.9，本地 Admin `node --test test/*.test.mjs` 通过 104 项，Workers 的 `src/subscription-config`、`src/google-play`、`src/entitlements` 通过 223 项，Flutter 的 Google Play、订阅展示、启动、平台策略及恢复相关 7 个测试文件通过 147 项。两项 `tsc --noEmit`、依赖方向检查、Admin dev 构建和 `flutter analyze --no-pub` 均通过。kd201 的 Page 和 Modal 均无生效配置，商品准入、计费批次、可信构建会话和测试账号空间记录均为 0。真机免费试用交易待 dev 配置 Play Integrity、开放测试购买并登记测试账号后验收。
+
+### 2026-12-02 dev 购买联调与扫描额度验收
+
+从 `33754c34` 构建了 `com.kando.kandoApp.beta` 的 `1.0.8+228`，使用 kd201 API、Play 云项目号 `1030914046373` 和独立 beta 上传证书。AAB 的 Billing Library 9.1.0、结算权限、签名、包名和 20 个 64 位库的 16 KB 对齐检查通过，SHA-256 为 `37a54c999a1be03f0f7ac442059efa5ac752ff81d4ba78684dab4a5d289591f8`。`card dev` 内部测试的第 2 个 release 已保存 228 草稿，已发布版本仍为 222。Google Publisher 对 228 生成的 APK 返回 dev 分发证书 SHA-256 `49BE4273A3BCBBB1FA6CB3E5C2B358ACB9A32D2E85CF86115025E97E34423F68`。Play Console 的项目关联页要求同意服务条款，当前测试名单均未选中。真机结算需要完成项目关联、接入独立的 dev Integrity 服务账号、设置测试计费批次并登记许可测试账号。
+
+在 kd201 用独立 Android dev 游客和仓库的卡图走预留与识别，10 次成功后余量由 10 降至 0，第 10 次按相同请求 ID 重发仍消费 10 次，第 11 次预留返回 HTTP 403 `SCAN_QUOTA_EXHAUSTED`。PostgreSQL 回查有 10 次已消费和 10 条识别成功记录。该游客访问 Performance 返回 HTTP 403 `PREMIUM_REQUIRED`。MediaCraft API 36 的隔离用户用 227 测试包调用后置相机，成功识别后界面由 10 降至 9，失败的相册导入保留 9，后续拍照可继续扣至 7。模拟器在连续拍摄过程中退出，模拟器上的耗尽弹窗仍待复验。小米 14 Pro 此前已实际验证相册成功识别由 10 降至 9。Flutter 扫描页和 Google Play 相关 193 项回归通过。真实购买、恢复与购买后的无限扫描仍待测试账号联调。
+
 ### 2026-11-30 本地验证
 
 浏览器使用本地模拟数据打开合并订单统计，验证了 Android 筛选、账务明细、苹果通知抽屉、谷歌原始交易查询和脱敏详情。Android 配置验证了离开未保存编辑的提示、保存草稿，以及订阅页单独启用和停用。Admin 101 项和服务端 6 个文件的 78 项专项测试通过，覆盖跨端分页、国家代码、扣款与退款、XLSX、通知筛选与隔离、旧订单和订阅配置。`pnpm lint`、`pnpm type-check`、Linux 和生产模式的 Admin 本地构建均通过。命令使用 Node 22.20.0 和 pnpm 11.28.10，pnpm 提示当前 Node 低于仓库声明的版本。

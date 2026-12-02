@@ -523,16 +523,20 @@ it("attributes only the first verified live charge and lets a single installatio
 });
 
 
-it("routes the shared Play editor through admission, draft, activation and disable without crossing application scope", async () => {
-  const { displayFixture } = await import("../subscription-config/test-fixtures");
-  const email="play-editor@example.invalid", password="editor-test-only";
-  await db.prepare("INSERT INTO admin_user(id,email,password_hash,role,status,created_at) VALUES('editor-test',?,?,'super_admin','active',?)").bind(email,await hashPassword(password),past).run();
+async function playEditorClient(id: string, defaultEnv = env) {
+  const email=`${id}@example.invalid`, password="editor-test-only";
+  await db.prepare("INSERT INTO admin_user(id,email,password_hash,role,status,created_at) VALUES(?,?,?,'super_admin','active',?)").bind(id,email,await hashPassword(password),past).run();
   const login=await app.request('/api/v1/admin/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password})},env);
   const {data}=await login.json() as {data:{access_token:string}};
-  const call=async (path:string, method='GET', body?:unknown, bindings=env) => {
+  return async (path:string, method='GET', body?:unknown, bindings=defaultEnv) => {
     const res=await app.request('/api/v1/admin/google-play/display/'+path,{method,headers:{Authorization:`Bearer ${data.access_token}`,'Content-Type':'application/json'},body:JSON.stringify(body)},bindings);
     return {status:res.status,json:await res.json() as {data: {id:string; items:unknown[]; products:unknown[]}}};
   };
+}
+
+it("routes the shared Play editor through admission, draft, activation and disable without crossing application scope", async () => {
+  const { displayFixture } = await import("../subscription-config/test-fixtures");
+  const call = await playEditorClient("editor-test");
   const option={state:'ACTIVE',purchaseOptionId:'buy',buyOption:{legacyCompatible:true},regionalPricingAndAvailabilityConfigs:[{regionCode:'US',availability:'AVAILABLE'}]};
   fixtureResponse=url=>url.includes('/oneTimeProducts?') ? Response.json({oneTimeProducts:[{packageName:env.GOOGLE_PLAY_PACKAGE_NAME,productId:'premium.lifetime',purchaseOptions:[option]}]}) : undefined;
   const id='premium.lifetime//buy';
@@ -549,6 +553,66 @@ it("routes the shared Play editor through admission, draft, activation and disab
   expect((await call('subscription-configs/'+created.json.data.id,'GET',undefined,{...env,GOOGLE_PLAY_PACKAGE_NAME:'other.app'})).status).toBe(404);
   expect((await activate(null,1)).status).toBe(200);
   expect(await read()).toMatchObject({data:{status:'unconfigured',config:null}});
+});
+
+it("rechecks the exact Play trial offer at save and activation for both placements", async () => {
+  const { displayFixture } = await import("../subscription-config/test-fixtures");
+  const bindings = { ...env, GOOGLE_PLAY_PACKAGE_NAME: "com.example.trials" };
+  const call = await playEditorClient("trial-editor", bindings);
+  const packageName = bindings.GOOGLE_PLAY_PACKAGE_NAME, productId = "cards";
+  const regionalConfigs = [{ regionCode: "US", newSubscriberAvailability: true }];
+  let trialState = "ACTIVE";
+  fixtureResponse = url => {
+    if (url.includes("/subscriptions?")) return Response.json({ subscriptions: [{ packageName, productId,
+      basePlans: ["weekly", "yearly"].map(basePlanId => ({ basePlanId, state: "ACTIVE", regionalConfigs,
+        autoRenewingBasePlanType: { billingPeriodDuration: basePlanId === "weekly" ? "P1W" : "P1Y" } })),
+    }] });
+    const basePlanId = url.match(/\/basePlans\/(weekly|yearly)\/offers\?/)?.[1];
+    if (!basePlanId) return;
+    const offer = (offerId: string, price: object, regionCode = "US", recurrenceCount = 1) => ({ packageName, productId, basePlanId,
+      offerId, state: "ACTIVE", regionalConfigs, phases: [{ duration: "P3D", recurrenceCount, regionalConfigs: [{ regionCode, ...price }] }] });
+    return Response.json({ subscriptionOffers: [
+      { ...offer("welcome", { free: {} }), state: trialState }, offer("discount", { relativeDiscount: 0.5 }),
+      offer("no-free-region", { free: {} }, "CA"), offer("invalid-trial", { free: {} }, "US", 0),
+      { ...offer("expired", { free: {} }), endTime: past }, { ...offer("scheduled", { free: {} }), startTime: future },
+    ] });
+  };
+  const available = async () => (await call("subscription-products?type=subscription")).json.data.products as Array<{ product_id: string; has_free_trial: boolean }>;
+  expect((await available()).filter(p => p.has_free_trial).map(p => p.product_id)).toEqual(["cards/weekly/welcome", "cards/yearly/welcome"]);
+  for (const placement of ["page", "modal"] as const) {
+    const cfg = displayFixture();
+    cfg.page_type = placement;
+    const [sku] = cfg.skus;
+    cfg.skus = [sku];
+    const base = `cards/${placement === "page" ? "weekly" : "yearly"}/`;
+    sku.product_id = base;
+    sku.trial!.product_id = base + "welcome";
+    const created = await call("subscription-configs", "POST", { request_id: crypto.randomUUID(), config: cfg });
+    expect(created.status).toBe(201);
+    const id = created.json.data.id;
+    const save = () => call("subscription-configs/" + id, "PUT", { request_id: crypto.randomUUID(), expected_revision: 1, config: cfg });
+    const activate = () => call("subscription-configs/active/" + placement, "PUT", { request_id: crypto.randomUUID(),
+      config_id: id, expected_active_revision: 0, expected_config_revision: 1 });
+    sku.product_id = base + "discount";
+    expect((await save()).json).toMatchObject({ error: { fields: [{ path: "skus.0.trial.product_id" }] } });
+    sku.product_id = base;
+    sku.trial!.product_id = (placement === "page" ? "cards/yearly/" : "cards/weekly/") + "welcome";
+    expect((await save()).status).toBe(422);
+    sku.trial!.product_id = base + "welcome";
+    for (const product_id of [base, sku.trial!.product_id]) {
+      expect((await activate()).status).toBe(422);
+      expect((await call("subscription-products/admit", "POST", { request_id: crypto.randomUUID(), expected_scope: googlePlayScope(bindings),
+        product_id, product_type: "subscription", singular_event_name: "trial_test", acknowledge_legacy_restore_limit: true })).status).toBe(200);
+    }
+    trialState = "INACTIVE";
+    expect((await activate()).json).toMatchObject({ error: { fields: [{ path: "skus.0.trial.product_id" }] } });
+    trialState = "ACTIVE";
+    expect((await activate()).status).toBe(200);
+    const token = await signAccessToken({ owner_type: "user", owner_id: "android", session_id: "new-install" }, env.JWT_SECRET);
+    const result = await app.request(`/api/v1/google-play/catalog?placement=${placement}&presentation=1`, { headers: { Authorization: `Bearer ${token}` } }, bindings);
+    expect(await result.json()).toMatchObject({ data: { config: { plans: [{ offer_id: "" }, { offer_id: "welcome" }],
+      display: { page_type: placement, skus: [{ product_id: base, trial: { product_id: base + "welcome" } }] } } } });
+  }
 });
 
 it("keeps guest Lifetime ownership through registration, rejects other sessions, and revokes on a Play refund",async()=>{

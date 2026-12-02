@@ -53,6 +53,48 @@ test("trial choices enforce group, period, level, free offer and configuration o
   assert.deepEqual(availableProducts(body, 0, catalog.subscription.products, true).map((p) => p.product_id), ["trial.week"]);
 });
 
+test("Play Page and Modal link only free offers of the selected base, even when two plans reuse the same offer ID", () => {
+  const catalogs = catalogFixture();
+  const item = (id, free = false) => ({ ...catalogs.subscription.products[0], product_id: id, state: "ACTIVE",
+    has_free_trial: free, subscription_group_id: null, group_level: null });
+  const week = "cards/weekly/", year = "cards/yearly/";
+  const offers = [item(week), item(year), item(week + "welcome", true), item(year + "welcome", true),
+    item("other/weekly/welcome", true), item(week + "discount"), item("cards/weekly-plus/welcome", true)];
+  catalogs.subscription.products = offers;
+  for (const page of ["page", "modal"]) {
+    const body = editorFixture().body;
+    body.page_type = page;
+    const [sku] = body.skus;
+    sku.product_id = week;
+    sku.trial.product_id = week + "welcome";
+    const choices = () => availableProducts(body, 0, offers, true, "google-play").map(p => p.product_id);
+    const issues = () => validateEditor(body, catalogs, true, "google-play");
+    assert.deepEqual(choices(), [week + "welcome"]);
+    assert.deepEqual(issues(), []);
+    body.skus[1].product_id = week + "welcome";
+    assert.deepEqual(choices(), []);
+    body.skus.pop();
+    body.skus[0] = changeProduct(sku, year, productMap(catalogs), "subscription", "google-play");
+    assert.equal(body.skus[0].trial.product_id, "");
+    assert.equal(body.skus[0].trial.name, sku.trial.name);
+    assert.equal(body.skus[0].needs_trial_repair, true);
+    assert.deepEqual(choices(), [year + "welcome"]);
+    body.skus[0] = sku;
+    for (const invalid of [year + "welcome", week + "discount", "other/weekly/welcome", week + "removed"]) {
+      sku.trial.product_id = invalid;
+      assert.ok(issues().some(issue => issue.path === "skus.0.trial.product_id" && /基础方案/.test(issue.message)));
+    }
+    sku.product_id = week + "discount";
+    sku.trial.product_id = week + "welcome";
+    assert.deepEqual(choices(), []);
+    assert.ok(issues().some(issue => issue.path === "skus.0.trial.product_id"));
+    sku.product_id = week;
+    catalogs.subscription.products = offers.slice(0, 2);
+    assert.ok(issues().some(issue => issue.path === "skus.0.trial.product_id"));
+    catalogs.subscription.products = offers;
+  }
+});
+
 test("changing a product clears an invalid trial target but preserves marketing text and requires an explicit repair", () => {
   const body = editorFixture().body;
   body.skus[0].cta = "BUY";

@@ -111,7 +111,7 @@ class PlayChoice {
               if (p.recurrenceMode == RecurrenceMode.infiniteRecurring) {
                 return '${p.formattedPrice} every $period until canceled';
               }
-              if (p.priceAmountMicros == 0 && p.billingCycleCount == 1) {
+              if (p.priceAmountMicros == 0 && playPhaseCycles(p) == 1) {
                 return 'Free for $period';
               }
               return '${p.formattedPrice} every $period for ${p.billingCycleCount} billing cycles';
@@ -126,6 +126,12 @@ class PlayChoice {
             )
             .join('|');
 }
+
+// Billing reports zero cycles for a non-recurring phase that applies once.
+int playPhaseCycles(PricingPhaseWrapper phase) =>
+    phase.recurrenceMode == RecurrenceMode.nonRecurring
+    ? 1
+    : phase.billingCycleCount;
 
 String playPeriod(String iso) {
   final m = RegExp(r'^P(\d+)([DWMY])$').firstMatch(iso);

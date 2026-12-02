@@ -65,6 +65,7 @@ export async function storeCatalog(env: Env) {
     throw new PlayError("GOOGLE_PLAY_PUBLISHER_NOT_CONFIGURED");
   }
   const catalog: PlayCatalogPlan[] = [];
+  const now = Date.now();
   for (const product of await list(env, "subscriptions", "subscriptions")) {
     if (product.packageName !== env.GOOGLE_PLAY_PACKAGE_NAME || typeof product.productId !== "string" || !Array.isArray(product.basePlans) || product.archived) continue;
     for (const base of product.basePlans.filter(isRecord)) {
@@ -77,14 +78,17 @@ export async function storeCatalog(env: Env) {
         billingPeriod: typeof duration === "string" ? duration : null, freeTrial: false};
       catalog.push(plan);
       for (const offer of await list(env, `subscriptions/${encodeURIComponent(product.productId)}/basePlans/${encodeURIComponent(base.basePlanId)}/offers`, "subscriptionOffers")) {
-        if (offer.state !== "ACTIVE" || offer.packageName !== product.packageName || offer.productId !== product.productId || offer.basePlanId !== base.basePlanId || typeof offer.offerId !== "string") continue;
+        if (offer.state !== "ACTIVE" || offer.packageName !== product.packageName || offer.productId !== product.productId || offer.basePlanId !== base.basePlanId || typeof offer.offerId !== "string" || !offer.offerId) continue;
+        if (offer.startTime != null && !(typeof offer.startTime === "string" && Date.parse(offer.startTime) <= now)) continue;
+        if (offer.endTime != null && !(typeof offer.endTime === "string" && now < Date.parse(offer.endTime))) continue;
         const regions = Array.isArray(offer.regionalConfigs) ? offer.regionalConfigs.filter(isRecord).filter(r => r.newSubscriberAvailability === true && countries.includes(String(r.regionCode))).map(r => String(r.regionCode)) : [];
         const first = Array.isArray(offer.phases) ? offer.phases[0] : null;
         const freeRegions = isRecord(first) && Array.isArray(first.regionalConfigs) ? first.regionalConfigs.filter(isRecord)
           .filter(r => regions.includes(String(r.regionCode)) && isRecord(r.free)).map(r => String(r.regionCode)) : [];
-        const trial = freeRegions.length && isRecord(first) && typeof first.duration === "string" && Number.isSafeInteger(first.recurrenceCount)
+        const trial = freeRegions.length && isRecord(first) && typeof first.duration === "string" && /^P[1-9]\d*[DWMY]$/.test(first.duration) &&
+            Number.isSafeInteger(first.recurrenceCount) && Number(first.recurrenceCount) > 0
           ? { countries: freeRegions, duration: first.duration, periods: Number(first.recurrenceCount) } : undefined;
-        if (regions.length) catalog.push({...plan,offer_id:offer.offerId,countries:regions,freeTrial:freeRegions.length>0,trial});
+        if (regions.length) catalog.push({...plan,offer_id:offer.offerId,countries:regions,freeTrial:!!trial,trial});
       }
     }
   }
