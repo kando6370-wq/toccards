@@ -72,6 +72,41 @@ function reserveAndroidScan(requestId: string) {
     method: "POST", headers: { "Idempotency-Key": requestId }, body: JSON.stringify({ request_id: requestId }),
   });
 }
+it("meters opt-in dev beta sessions across paywalls without treating a sideload as a licensed sale", async () => {
+  const beta = { ...env, GOOGLE_PLAY_PACKAGE_NAME: "com.kando.kandoApp.beta", ANDROID_INTEGRITY_ALLOW_DEVELOPMENT: "true" };
+  const headers = { Authorization: `Bearer ${await signAccessToken({owner_type:"user",owner_id:"android",session_id:"new-install"},env.JWT_SECRET)}`,
+    "Content-Type":"application/json", "X-Play-Dev-Metering":"1" };
+  const call = (path: string, init: RequestInit = {}) => app.request(`/api/v1/${path}`, {...init, headers}, beta);
+  const policy = await (await call("entitlements/google/play")).json();
+  expect(policy).toMatchObject({data:{access_policy:"metered",premium:false,sales_available:false,account_ref:null,verified_build:null}});
+  expect(await (await call("scan/quota")).json()).toMatchObject({data:{limit:10,remaining:10,unlimited:false}});
+  expect((await call("portfolio/performance")).status).toBe(403);
+  await db.query(`INSERT INTO portfolio_folder(id,owner_type,owner_id,name,is_default,created_at,updated_at)
+    VALUES ('beta-default','user','android','Main',1,$1,$1)`, [past]);
+  try {
+    const folder = (name:string) => call("portfolio/folders", {method:"POST",body:JSON.stringify({name})});
+    expect((await folder("First custom")).status).toBe(201);
+    expect(await (await folder("Second custom")).json()).toMatchObject({error:{code:"PREMIUM_REQUIRED"}});
+  } finally { await db.query("DELETE FROM portfolio_folder WHERE owner_id='android'"); }
+  for (const isolated of [{...beta,APP_ENVIRONMENT:"production"}, {...beta,GOOGLE_PLAY_PACKAGE_NAME:"com.other.beta"}]) {
+    const r = await app.request("/api/v1/entitlements/google/play", {headers}, isolated);
+    expect(await r.json()).toMatchObject({data:{access_policy:"free_launch",sales_available:false}});
+  }
+  expect((await googlePlayAccess(beta,owner)).access_policy).toBe("free_launch");
+  const betaScope = googlePlayScope(beta)!;
+  await db.query("SELECT google_play_prepare_rollout($1,$2,222)", [betaScope,past]);
+  try {
+    expect(await (await call("entitlements/google/play")).json()).toMatchObject({data:{access_policy:"free_launch",sales_available:false}});
+    await db.query("UPDATE google_play_rollout SET metering_enabled=true,sales_enabled=true WHERE scope=$1",[betaScope]);
+    expect(await (await call("entitlements/google/play")).json()).toMatchObject({data:{access_policy:"metered",sales_available:false}});
+    await db.query("INSERT INTO google_play_legacy_space(scope,owner_type,owner_id,created_at) VALUES($1,'user','android',$2)",[betaScope,past]);
+    expect(await (await call("entitlements/google/play")).json()).toMatchObject({data:{access_policy:"legacy_free",premium:false,sales_available:false}});
+    expect(await (await call("scan/quota")).json()).toMatchObject({data:{unlimited:true}});
+  } finally {
+    await db.query("DELETE FROM google_play_legacy_space WHERE scope=$1",[betaScope]);
+    await db.query("DELETE FROM google_play_rollout WHERE scope=$1",[betaScope]);
+  }
+});
 it("meters only the approved build on this device and never charges historical free scans to a new cohort",async () => {
   expect((await googlePlayAccess(env,{...owner,session_id:"old-install"})).access_policy).toBe("free_launch");
   expect((await googlePlayAccess(env,owner)).access_policy).toBe("metered");
@@ -552,4 +587,31 @@ it('imports old Play drafts and their distinct published versions without publis
   const {rows}=await db.query(`SELECT c.body->>'name' AS name,c.body->'skus'->0->>'product_id' AS sku,a.config_id IS NOT NULL AS enabled
     FROM subscription_display_config c LEFT JOIN subscription_display_active a ON a.config_id=c.id WHERE c.scope=$1 ORDER BY name`,[oldScope]);
   expect(rows).toEqual([{name:'Current public copy',sku:'premium/monthly/',enabled:true},{name:'Updated draft',sku:'premium/monthly/',enabled:false}]);
+});
+
+it("restores both dev v2 defaults without Admin rows but requires exact package, product, plan and offer", async () => {
+  const beta = { ...env, GOOGLE_PLAY_PACKAGE_NAME: "com.kando.kandoApp.beta" };
+  const betaScope = googlePlayScope(beta)!;
+  const ownerRef = await accountRef(beta, betaScope, owner.owner_id);
+  expect((await db.query("SELECT 1 FROM google_play_product WHERE scope=$1", [betaScope])).rows).toHaveLength(0);
+  async function verify(basePlanId: string, offerId = "", bindings: Env = beta, productId = "cardai.dev") {
+    fixtureResponse = url => url.includes("/purchases/subscriptionsv2/tokens/") ? Response.json({
+      kind: "androidpublisher#subscriptionPurchaseV2", subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
+      acknowledgementState: "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED", externalAccountIdentifiers: { obfuscatedExternalAccountId: ownerRef },
+      lineItems: [{ productId, offerDetails: { basePlanId, offerId }, autoRenewingPlan: { autoRenewEnabled: true }, expiryTime: future }],
+    }) : undefined;
+    return syncPurchase(bindings, googlePlayScope(bindings)!, `fixture-${productId}-${basePlanId}-${offerId}`, owner.owner_id);
+  }
+  const weekly = "cardai-dev-weekly-auto-v2", yearly = "cardai-dev-yearly-auto-v2";
+  for (const planId of [weekly, yearly]) expect(await verify(planId)).toMatchObject({ premium: true, auto_renew: true });
+  const unapproved = { code: "GOOGLE_PLAY_PLAN_NOT_APPROVED" };
+  await expect(verify(weekly, "trial")).rejects.toMatchObject(unapproved);
+  await expect(verify(weekly, "", beta, "other.product")).rejects.toMatchObject(unapproved);
+  await expect(verify(weekly, "", { ...beta, APP_ENVIRONMENT: "production", GOOGLE_PLAY_PACKAGE_NAME: "com.cardai.tcg" })).rejects.toMatchObject(unapproved);
+  await expect(verify(weekly, "", env)).rejects.toMatchObject(unapproved);
+  const old = "cardai-dev-weekly-auto";
+  await expect(verify(old)).rejects.toMatchObject(unapproved);
+  await db.query("INSERT INTO google_play_product(scope,product_id,base_plan_id,revenue_event) VALUES($1,'cardai.dev',$2,'old_weekly')", [betaScope,old]);
+  try { expect(await verify(old)).toMatchObject({ premium: true }); }
+  finally { await db.query("DELETE FROM google_play_product WHERE scope=$1 AND product_id='cardai.dev' AND base_plan_id=$2", [betaScope,old]); }
 });

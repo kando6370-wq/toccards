@@ -39,6 +39,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     required DisplayConfigLoader loadConfig,
     required DisplayProductLoader loadProducts,
     required TrialEligibilityLoader loadEligibility,
+    this.previewConfiguredSkus = false,
     this.storeUnavailableMessage =
         'Could not load plans from the App Store. Check your connection.',
     this.loadBudget = const Duration(seconds: 15),
@@ -57,6 +58,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
   final DisplayProductLoader _loadProducts;
   final TrialEligibilityLoader _loadEligibility;
   final String storeUnavailableMessage;
+  final bool previewConfiguredSkus;
   final Duration loadBudget, configBudget;
   final List<Duration> retryDelays;
   final Duration offlineRetryDelay;
@@ -81,14 +83,13 @@ class SubscriptionDisplayController extends ChangeNotifier {
   bool get usesRemoteConfiguration => config != null && !_usedFallback;
   bool get _supportsOfflineFallback =>
       fallback.isLocalFallback &&
-      fallback.skus.length == 3 &&
+      fallback.skus.isNotEmpty &&
       fallback.skus.every(
         (sku) => sku.offlinePrice != null && sku.offlineFullPrice != null,
       );
   bool get showOfflineFallback =>
       _offlinePreviewActive &&
-      identical(config, fallback) &&
-      _supportsOfflineFallback &&
+      ((identical(config, fallback) && _supportsOfflineFallback) || previewConfiguredSkus) &&
       availableSkus.isEmpty &&
       !_hasShownProducts;
   List<SubscriptionDisplaySku> get availableSkus =>
@@ -130,6 +131,8 @@ class SubscriptionDisplayController extends ChangeNotifier {
     if (product == null || (!linked && product.type != sku.type)) return null;
     final copy = product.useNeutralCopy
         ? const SubscriptionCopy(name: 'Premium')
+        : config!.isLocalFallback && product.product.store == SubscriptionStore.googlePlay
+        ? SubscriptionCopy(name: product.product.title)
         : linked
         ? sku.trial!.copy
         : sku.copy;
@@ -173,7 +176,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     errorMessage = null;
     _notify();
     try {
-      if (config == null || refreshConfig) {
+      if (config == null || refreshConfig || (previewConfiguredSkus && showOfflineFallback)) {
         SubscriptionDisplayConfig? remote;
         try {
           remote = await _loadConfig(
@@ -260,6 +263,14 @@ class SubscriptionDisplayController extends ChangeNotifier {
           //     unawaited(_qualify(product, cycle, remaining()));
           //   }
           // }
+          return;
+        }
+        if (previewConfiguredSkus && !_usedFallback && config!.skus.isNotEmpty) {
+          products = const {};
+          _hasShownProducts = false;
+          _offlinePreviewActive = true;
+          _selectAvailable(config!.skus);
+          errorMessage = storeUnavailableMessage;
           return;
         }
         if (!_usedFallback &&

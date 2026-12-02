@@ -1,5 +1,6 @@
 import type { Env } from "../env";
 import { isRecord } from "../subscription-config/model";
+import { baselinePlayPlans } from "./catalog";
 import { playDigest, PlayError, publisher, sealToken, tokenValid } from "./publisher";
 
 export type PlayPlan = { product_id: string; base_plan_id: string; offer_id: string };
@@ -81,16 +82,17 @@ export async function syncPurchase(env: Env, scope: string, token: string, expec
     .first<{owner_id: string | null; chain_id: string; store_kind: string | null; attempts: number; superseded: boolean; base_plan_id: string | null}>();
   if (!held) throw new PlayError("GOOGLE_PLAY_SYNC_PENDING", 409);
   try {
-    const plans = await db.prepare("SELECT product_id,base_plan_id,offer_id FROM google_play_product WHERE scope = ?")
+    const admitted = await db.prepare("SELECT product_id,base_plan_id,offer_id FROM google_play_product WHERE scope = ?")
       .bind(scope).all<PlayPlan>();
+    const plans = [...admitted.results, ...baselinePlayPlans(scope)];
     const path = `tokens/${encodeURIComponent(token)}`;
-    const oneTime = async () => verifiedOneTime(await publisher(env, `purchases/productsv2/${path}`), plans.results);
+    const oneTime = async () => verifiedOneTime(await publisher(env, `purchases/productsv2/${path}`), plans);
     let purchase;
     if (held.base_plan_id === "") purchase = await oneTime();
     else {
-      try { purchase = verifiedPurchase(await publisher(env, `purchases/subscriptionsv2/${path}`), plans.results, now); }
+      try { purchase = verifiedPurchase(await publisher(env, `purchases/subscriptionsv2/${path}`), plans, now); }
       catch (error) {
-        if (!(error instanceof PlayError) || error.status !== 404 || held.base_plan_id !== null || !plans.results.some(p => !p.base_plan_id)) throw error;
+        if (!(error instanceof PlayError) || error.status !== 404 || held.base_plan_id !== null || !plans.some(p => !p.base_plan_id)) throw error;
         purchase = await oneTime();
       }
     }

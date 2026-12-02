@@ -302,7 +302,7 @@ export function createScanRoutes() {
     }
 
     const localPremiumState = c.req.header(LOCAL_PREMIUM_STATE_HEADER);
-    const policy = platformAccess(c.env, auth.owner, localPremiumState);
+    const policy = platformAccess(c.env, auth.owner, c.req.raw.headers);
     const quotaPromise = auth.owner.platform !== "android" && localPremiumState?.toLowerCase() !== "verified"
       ? loadScanQuota(c.env.DB, auth.owner) : null;
     const [{ access, freeLaunch: androidFree, cohort }, quota] = await Promise.all([policy, quotaPromise]);
@@ -328,7 +328,7 @@ export function createScanRoutes() {
     if (!requestId || c.req.header("Idempotency-Key") !== requestId) {
       return c.json(VALIDATION_ERROR_RESPONSE, 422);
     }
-    const { freeLaunch: androidFree, access, cohort } = await platformAccess(c.env, auth.owner, c.req.header(LOCAL_PREMIUM_STATE_HEADER));
+    const { freeLaunch: androidFree, access, cohort } = await platformAccess(c.env, auth.owner, c.req.raw.headers);
     if (access === "sync_required") {
       return c.json(ENTITLEMENT_SYNC_REQUIRED_RESPONSE, 409);
     }
@@ -448,7 +448,7 @@ export function createScanRoutes() {
       return c.json(VECTOR_RECOGNITION_UNAVAILABLE_RESPONSE, 503);
     }
 
-    const { freeLaunch: androidFree, access, cohort } = await platformAccess(c.env, auth.owner, c.req.header(LOCAL_PREMIUM_STATE_HEADER));
+    const { freeLaunch: androidFree, access, cohort } = await platformAccess(c.env, auth.owner, c.req.raw.headers);
     if (access === "sync_required") {
       await releaseQueuedScanQuota(
         c.env.DB,

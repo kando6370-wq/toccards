@@ -28,7 +28,7 @@ playRoutes.onError((error, c) => {
 });
 playRoutes.get("/entitlements/google/play", async c => {
   const owner = c.get("owner"), scope = googlePlayScope(c.env);
-  const { cohort: _cohort, ...policy } = await googlePlayAccess(c.env, owner);
+  const { cohort: _cohort, ...policy } = await googlePlayAccess(c.env, owner, c.req.raw.headers);
   return c.json({ success: true, data: { ...policy, package_name: c.env.GOOGLE_PLAY_PACKAGE_NAME ?? null,
     installation_binding: scope ? owner.session_id : null,
     singular_delivery: Boolean(scope && utc(c.env.GOOGLE_PLAY_SINGULAR_SDK_FROM)),
@@ -54,7 +54,7 @@ playRoutes.get("/google-play/catalog", async c => {
   const placement = c.req.query("placement") ?? "page";
   if (!isPageType(placement)) return c.json(failure("VALIDATION_ERROR"), 422);
   const scope = googlePlayScope(c.env), owner = c.get("owner");
-  const policy = await googlePlayAccess(c.env, owner);
+  const policy = await googlePlayAccess(c.env, owner, c.req.raw.headers);
   if (!scope || (policy.access_policy !== "metered" && (policy.access_policy === "legacy_free" || c.req.query("presentation") !== "1"))) return c.json({ success: true, data: { status: "not_applicable", config: null, products: [] } });
   const [active, config, approvedRows] = await Promise.all([
     c.env.DB.prepare(`SELECT a.revision AS selection_revision,c.id,c.revision,c.body FROM subscription_display_active a

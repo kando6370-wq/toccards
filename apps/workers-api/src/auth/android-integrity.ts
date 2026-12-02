@@ -33,7 +33,7 @@ export async function verifyAndroidInstallation(
 
   if (
     env.APP_ENVIRONMENT === "development" &&
-    env.ANDROID_INTEGRITY_ALLOW_DEVELOPMENT === "true"
+    env.ANDROID_INTEGRITY_ALLOW_DEVELOPMENT === "true" && token == null
   ) return { status: "verified" };
 
   const packageName = env.ANDROID_PLAY_PACKAGE_NAME?.trim();
