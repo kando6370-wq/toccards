@@ -174,3 +174,11 @@ kd201 已部署 `dev@67edaff0` 的 Google Play 试用关联修复。发布清单
 
 - 北京时间 17:08:16.800709，以 kd201 数据库事务时间为截止，为 `development:google_play:com.kando.kandoApp.beta` 建立批次。提交后独立回读确认 `minimum_build=231`、`metering_enabled=true`、`sales_enabled=true`。截止前的 35 个活跃 Android 游客和 1 个活跃 Android 注册账号均保留免费资格，按账号逐一比对完全匹配。
 - 当时已有的 2 个 231 版可信会话都属于存量免费账号，已登记测试账号数为 0。新购可用独立新账号在 Play 安装的 231 或更高版本上验证。从存量游客升级注册会继承免费资格。Google Play 服务端专项 18 项通过，测试订单及真机会员到账待新测试账号登记后验收。
+
+### Google Play 内部测试 232（2026-12-03）
+
+北京时间 17:50，Google Play 将 `card dev`（`com.kando.kandoApp.beta`）的 `1.0.8+232` 发布到内部测试轨道。刷新后显示「有效」「已面向内部测试人员发布」。`Card AI Internal 20261110` 名单已选中，共 6 人。[测试人员加入页](https://play.google.com/apps/internaltest/4701638122655801385)
+
+构建来自干净的 `dev@f06d95db7e91fed201cf4392c18d0d70300dd782`，包含 Android 首页窄屏布局修复。AAB 的 SHA-256 为 `17395189305ad137d4dac69188e99373fd07acb69e369345854c6de52e24b31a`。包名、beta 上传证书、kd201 API、Play 云项目号、Billing Library `9.1.0` 和 20 个 64 位库的 16 KB 对齐均已校验。制品、R8 mapping 和校验记录归档在 `D:/Downloads/CardAI-Packages/com.kando.kandoApp.beta/Android/CardAI-Beta-1.0.8-232/`。
+
+Flutter 静态分析及 164 项首页、订阅、Play Integrity 回归测试通过。首次构建遇到 C 盘依赖和 D 盘工作区的 Kotlin 增量缓存错误，本次构建关闭增量编译后成功。kd201 回读确认最低构建号为 231，计费和新购均已开启。232 的小米真机更新、首页显示和测试购买待实机复验。
