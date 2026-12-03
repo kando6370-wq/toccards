@@ -120,6 +120,7 @@ class _Server implements HttpClientAdapter {
   String? unavailablePlacement;
   Map<String, Object?>? editorConfig;
   bool policyUnavailable = false;
+  int? verifiedBuild;
   int performanceReads = 0;
   final catalogs = <String>[];
   final admitted = <Map<String, String>>[];
@@ -140,6 +141,7 @@ class _Server implements HttpClientAdapter {
       data = {
         'access_policy': metered ? 'metered' : 'free_launch',
         'sales_available': sales,
+        'verified_build': verifiedBuild,
         'account_ref': 'owner-ref',
         'premium': who == 'Bearer first' && premium,
         'package_name': 'com.example.cards',
@@ -513,27 +515,60 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
-  testWidgets(
-    'turning off sales preserves restore, the shared design and verified access, while disabling checkout',
-    (tester) async {
-      server.sales = false;
-      final router = await openRoute(tester);
-      expect(find.text('Restore'), findsOneWidget);
-      router.go('/subscription?presentation=sheet');
-      await tester.pumpAndSettle();
-      expect(find.text('Choose Your Plan'), findsOneWidget);
-      expect(
-        tester
-            .widget<FilledButton>(
-              find.byKey(const Key('subscription-purchase-button')),
-            )
-            .onPressed,
-        isNull,
-      );
-      expect(billing.launched, isNull);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
+  for (final sheet in [false, true]) {
+    final location = sheet ? '/subscription?presentation=sheet' : '/subscription';
+    testWidgets(
+      'Android paywall explains blocked checkout after SKU selection: sheet=$sheet',
+      (tester) async {
+        server.sales = false;
+        await openRoute(tester, location);
+        await tester.tap(find.text('Monthly'));
+        await tester.pumpAndSettle();
+        final button = find.byKey(const Key('subscription-purchase-button'));
+        expect(find.text('Restore'), findsOneWidget);
+        expect(tester.widget<FilledButton>(button).onPressed, isNull);
+        expect(find.text('Google Play verification required'), findsOneWidget);
+
+        server.verifiedBuild = 229;
+        final verified = container.read(playPolicyProvider.notifier).refresh();
+        await tester.pumpAndSettle();
+        await verified;
+        expect(find.text('New subscriptions unavailable'), findsOneWidget);
+        expect(tester.widget<FilledButton>(button).onPressed, isNull);
+        expect(billing.launched, isNull);
+
+        server.sales = true;
+        final enabled = container.read(playPolicyProvider.notifier).refresh();
+        await tester.pumpAndSettle();
+        await enabled;
+        expect(find.text('SUBSCRIBE'), findsOneWidget);
+        expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+    testWidgets(
+      'Android paywall keeps legal links above the system navigation buttons: sheet=$sheet',
+      (tester) async {
+        await openRoute(tester, location);
+        tester.view.physicalSize = const Size(360, 640);
+        final baseline = <String, double>{};
+        for (final inset in [0.0, 24.0, 48.0]) {
+          tester.view.padding = FakeViewPadding(bottom: inset);
+          tester.view.viewPadding = FakeViewPadding(bottom: inset);
+          await tester.pumpAndSettle();
+          for (final label in ['Terms of Use', 'Privacy Policy']) {
+            final link = find.text(label);
+            expect(link.hitTestable(), findsOneWidget);
+            final bottom = tester.getRect(link).bottom;
+            baseline.putIfAbsent(label, () => bottom);
+            expect(bottom, closeTo(baseline[label]! - inset, 0.1));
+            expect(bottom, lessThanOrEqualTo(640 - inset - 16));
+          }
+        }
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+  }
 
   testWidgets(
     'Android loads a full fallback on cold start, while an already premium account goes home',
