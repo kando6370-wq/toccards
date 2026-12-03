@@ -563,8 +563,10 @@ class _Header extends ConsumerWidget {
       onOverviewPressed: onOverviewPressed,
       onPerformancePressed: onPerformancePressed,
     );
-    final currencyControl = SizedBox(
-      width: 98,
+    const currencyWidth = 98.0;
+    const compactCurrencyWidth = 76.0;
+    Widget currencyControl({required bool compact}) => SizedBox(
+      width: compact ? compactCurrencyWidth : currencyWidth,
       height: 42,
       child: ClipRRect(
         key: const Key('home-currency-control'),
@@ -577,7 +579,7 @@ class _Header extends ConsumerWidget {
             child: InkWell(
               onTap: onCurrencyPressed,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 3 : 12),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -657,18 +659,23 @@ class _Header extends ConsumerWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // The two rows preserve full-size tab labels on compact screens.
         final tabsWidth = overviewWidth + 8 + performanceWidth;
-        final minSingleRowWidth = isAndroid
-            ? tabsWidth + 8 + (showPlayEntry ? 32 : 0) + 98
-            : 200.0 + 8 + 32 + 98;
-        if (constraints.maxWidth < minSingleRowWidth) {
+        final entryWidth = !isAndroid || showPlayEntry ? 32.0 : 0.0;
+        // Trim the currency padding before moving it below the Play crown.
+        final currencySpace =
+            constraints.maxWidth - tabsWidth - 8 - entryWidth - (showPlayEntry ? 4 : 0);
+        final singleRow =
+            currencySpace >= (showPlayEntry ? compactCurrencyWidth : currencyWidth);
+        final currency = currencyControl(
+          compact: singleRow && currencySpace < currencyWidth,
+        );
+        if (!singleRow) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               tabs,
               const SizedBox(height: 8),
-              Align(alignment: Alignment.centerRight, child: currencyControl),
+              Align(alignment: Alignment.centerRight, child: currency),
             ],
           );
         }
@@ -676,7 +683,7 @@ class _Header extends ConsumerWidget {
           height: 42,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [tabs, currencyControl],
+            children: [tabs, currency],
           ),
         );
       },
