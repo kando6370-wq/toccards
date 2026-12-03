@@ -203,6 +203,18 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
     final useUpdatedSheetUi = widget.sheet && useUpdatedSkuUi;
     final selectedCard = display?.selectedCard;
     final showOfflineFallback = display?.showOfflineFallback ?? false;
+    var purchaseLabel = selectedCard?.cta ?? 'SUBSCRIBE';
+    if (showOfflineFallback) {
+      if (_play) {
+        purchaseLabel = 'Plans unavailable';
+      } else if (display?.selectedSku?.offlineTrial == true) {
+        purchaseLabel = 'TRY FOR FREE';
+      }
+    } else if (_play && selectedCard != null && playPolicy?.sales != true) {
+      purchaseLabel = playPolicy?.package != null && playPolicy?.verifiedBuild == null
+          ? 'Google Play verification required'
+          : 'New subscriptions unavailable';
+    }
     final showFallbackAuxiliary =
         display?.config?.isLocalFallback == true &&
         display?.selectedSku != null &&
@@ -313,7 +325,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         useUpdatedSkuUi ? 0 : 6,
         20,
         useUpdatedSkuUi
-            ? 16
+            ? 16 + (_play ? bottomInset : 0)
             : bottomInset > 30
             ? bottomInset
             : 30,
@@ -439,16 +451,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                         color: KandoColors.primaryOnDefault,
                       ),
                     )
-                  : display == null
-                  ? Text('SUBSCRIBE', style: purchaseButtonTextStyle)
                   : Text(
-                      _play && showOfflineFallback
-                          ? 'Plans unavailable'
-                          : showOfflineFallback
-                          ? display.selectedSku?.offlineTrial == true
-                                ? 'TRY FOR FREE'
-                                : 'SUBSCRIBE'
-                          : display.selectedCard?.cta ?? 'SUBSCRIBE',
+                      purchaseLabel,
                       textAlign: TextAlign.center,
                       style: purchaseButtonTextStyle,
                     ),

@@ -92,6 +92,16 @@ Android 的 Firebase 收入使用 Play 与 Analytics 的自动集成。Flutter �
 
 在 kd201 用独立 Android dev 游客和仓库的卡图走预留与识别，10 次成功后余量由 10 降至 0，第 10 次按相同请求 ID 重发仍消费 10 次，第 11 次预留返回 HTTP 403 `SCAN_QUOTA_EXHAUSTED`。PostgreSQL 回查有 10 次已消费和 10 条识别成功记录。该游客访问 Performance 返回 HTTP 403 `PREMIUM_REQUIRED`。MediaCraft API 36 的隔离用户用 227 测试包调用后置相机，成功识别后界面由 10 降至 9，失败的相册导入保留 9，后续拍照可继续扣至 7。模拟器在连续拍摄过程中退出，模拟器上的耗尽弹窗仍待复验。小米 14 Pro 此前已实际验证相册成功识别由 10 降至 9。Flutter 扫描页和 Google Play 相关 193 项回归通过。真实购买、恢复与购买后的无限扫描仍待测试账号联调。
 
+### 订阅按钮与 Android 三键导航（2026-12-03）
+
+Page 和 Modal 都可以切换 Google Play 已报价的方案。服务端通过 `sales_available` 决定本次会话能否购买。已选中真实报价但当前安装尚未通过验证时，按钮显示 `Google Play verification required`。已验证安装在新售不可用时显示 `New subscriptions unavailable`。允许新售后按钮显示所选方案的购买文案，点击会重新检查资格、方案和报价。Restore 仍可使用。
+
+小米 14 Pro 的 dev `1.0.8+229` 可显示每周 HK$39.90、每年 HK$548.00，但两个入口都只显示灰色 `SUBSCRIBE`。kd201 只读查询确认该环境的测试包新售批次、`229` 可信构建会话和测试空间均为 0。页脚原来只留了 16 个逻辑像素，Terms 与 Privacy 在真机上落在 y=3085–3141，进入了从 y=3035 开始的导航栏。Android 页脚现在将系统报告的底部安全区加入原有间距，方案列表在剩余空间内滚动。iOS 使用原有的页脚位置。
+
+小米 14 Pro 通过 ADB 覆盖安装 dev `1.0.8+230` 后，周、年方案仍有上述报价，两个入口都显示 `Google Play verification required`。kd201 只读核对的 `230` 可信构建会话、dev 测试包的计费批次和测试账号空间均为 0。API 缺少 Play Integrity 的包名、Play 应用签名证书摘要及服务账号邮箱、私钥。代码复核确认，侧载 dev 会话可以测试免费扫描额度，购买则要求可信构建达到批次最低版本，且启用计费和新售。登记测试账号空间用于测试交易验单与权益发放。内部测试安装后，应核对 `verified_build` 与手机安装版本一致、`sales_available=true`，再发起测试订单。
+
+在同一台小米的三键导航模式下，`+230` 全屏页和 Performance 弹窗的协议链接均位于 y=2920–2976，链接底边距导航栏上沿 59 个物理像素。分别点击全屏页的 Terms of Use 和弹窗的 Privacy Policy，均成功打开浏览器。修复前覆盖两个入口的 4 个回归用例失败，修复后 138 项 Flutter 订阅相关测试以及 `flutter analyze --no-pub` 通过。真实测试购买、购买后权益及 iOS 真机仍待验收。
+
 ### 相册的最后一个队列位置（2026-12-02）
 
 MediaCraft API 36 上的 `1.0.8+227` 在同一队列连续成功识别 9 张后还有 1 次免费额度。再次点相册，系统选图器没有打开，队列直接增加一条 `Failed`。相册根据队列剩余位置传入选图上限，`image_picker` 的多选接口拒绝 `limit=1`。Android 与 iOS 共用的适配器现在在只剩一个位置时调用单选相册，取消选图不生成扫描记录，两个以上的位置继续使用多选。

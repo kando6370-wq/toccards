@@ -27,6 +27,7 @@ class PlayPolicy {
     this.legacyFree = false,
     this.premium = false,
     this.sales = false,
+    this.verifiedBuild,
     this.account,
     this.package,
     this.product,
@@ -36,6 +37,7 @@ class PlayPolicy {
   // Null until the server identifies this session's access policy.
   final bool? metered;
   final bool legacyFree, premium, sales;
+  final int? verifiedBuild;
   final String? account, package, product, expires;
   final bool? renews;
 
@@ -48,6 +50,7 @@ class PlayPolicy {
     legacyFree: data['access_policy'] == 'legacy_free',
     premium: data['premium'] == true,
     sales: data['sales_available'] == true,
+    verifiedBuild: data['verified_build'] as int?,
     account: data['account_ref'] as String?,
     package: data['package_name'] as String?,
     product: data['product_id'] as String?,
@@ -378,6 +381,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
                   metered: policy.metered,
                   legacyFree: policy.legacyFree,
                   package: policy.package,
+                  verifiedBuild: policy.verifiedBuild,
                 ),
               );
               unawaited(refresh());
