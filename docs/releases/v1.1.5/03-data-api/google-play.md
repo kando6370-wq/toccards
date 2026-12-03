@@ -102,6 +102,18 @@ Page 和 Modal 都可以切换 Google Play 已报价的方案。服务端通过 
 
 在同一台小米的三键导航模式下，`+230` 全屏页和 Performance 弹窗的协议链接均位于 y=2920–2976，链接底边距导航栏上沿 59 个物理像素。分别点击全屏页的 Terms of Use 和弹窗的 Privacy Policy，均成功打开浏览器。修复前覆盖两个入口的 4 个回归用例失败，修复后 138 项 Flutter 订阅相关测试以及 `flutter analyze --no-pub` 通过。真实测试购买、购买后权益及 iOS 真机仍待验收。
 
+### kd201 与 Google Play 内部测试 230（2026-12-03）
+
+kd201 强制重发 `dev@a395b838`，release 为 `branch-dev-a395b8381317-20261203102439`。发布清单、`current` 与 watcher 记录一致。API 和数据库健康，内网 health 与 Admin 均返回 200。预检没有待执行迁移，发布后 ledger 为 24 项，最新 `0023`。发布前备份通过 `pg_restore --list` 检查。
+
+同一提交生成 `com.kando.kandoApp.beta` 的 `1.0.8+230`，AAB 的 SHA-256 为 `4bd17b72a023397038a97fa6ba226b9f5ee49c7d084bb1ab94470a6dcb13822a`。独立 beta 上传签名、kd201 API、Billing 9.1.0 及 20 个 64 位库的 16 KB 对齐均已核对。Flutter 静态分析和 75 项订阅相关测试通过。
+
+北京时间 11:31，Play Console 的 `card dev` 内部测试第 2 个发布版本显示 `230 (1.0.8)`「已面向内部测试人员发布」。轨道现有的 6 人名单 `Card AI Internal 20261110` 未勾选，测试账号需要先获分配才能下载。通过 Google Play 安装和真实订阅交易待实机验证。[测试人员加入页](https://play.google.com/apps/internaltest/4701638122655801385)
+
+北京时间 14:24，kd201 已加载 `com.kando.kandoApp.beta` 的 Play Integrity 配置。通过 Google Publisher 回读 `230` 分发签名，与 `228` 记录的 SHA-256 一致。云项目 `tcg-card-2072d`（`1030914046373`）已启用 Play Integrity API。独立 dev 验证服务账号使用在 kd201 生成的私钥，Google Cloud 上的公钥有效至 2027-12-03。仅重建当前 release 的 API 容器，镜像与其余环境变量一致。API 健康检查通过，DB、Web 与 migrate 容器 ID 保持一致。
+
+新 API 容器使用 dev 验证账号申请 Play Integrity OAuth 令牌返回 200。Play Console 仍显示 `card dev` 尚未关联云项目，用无效样本调用解码接口返回 `403 PERMISSION_DENIED`。控制台提示关联项目即同意服务条款。项目已选至确认页，待确认关联后由已通过 Play 安装 `230` 的设备复验。此时受信 `230` 会话数与已开启新售的批次数均为 0。
+
 ### 相册的最后一个队列位置（2026-12-02）
 
 MediaCraft API 36 上的 `1.0.8+227` 在同一队列连续成功识别 9 张后还有 1 次免费额度。再次点相册，系统选图器没有打开，队列直接增加一条 `Failed`。相册根据队列剩余位置传入选图上限，`image_picker` 的多选接口拒绝 `limit=1`。Android 与 iOS 共用的适配器现在在只剩一个位置时调用单选相册，取消选图不生成扫描记录，两个以上的位置继续使用多选。
@@ -122,6 +134,13 @@ kd201 已部署 `dev@67edaff0` 的 Google Play 试用关联修复。发布清单
 
 从同一 `dev` 提交构建 Android Debug 包，经无线 ADB 将真机上的 `com.kando.kandoApp.beta` 从 `1.0.8+221` 覆盖升级到 `1.0.8+223`。已核对包名、版本、签名和 16 KB 对齐。App 启动后，kd201 的配置和收藏请求均返回 HTTP 200。本次改动在已部署后台的登录态操作、真实商店交易和实时通知仍待验，prod 配套发布待执行。
 
+### Google Play 内部测试 231 重打包（2026-12-03）
+
+从 `dev@a395b83813173bfa9cb4b1ecd9a355d4034df3ba` 重新构建 `com.kando.kandoApp.beta` 的 `1.0.8+231`。AAB 使用独立 beta 上传证书，SHA-256 为 `42d45ee8e36469bdce4ba2083412cf39c860afb59dcb4dde31389f29afaed820`，归档路径为 `D:/Downloads/CardAI-Packages/com.kando.kandoApp.beta/Android/CardAI-Beta-1.0.8-231/CardAI-Beta-1.0.8-231.aab`。包内 Manifest 回读包名为 `com.kando.kandoApp.beta`，使用测试网络配置和 kd201 API，Billing Library 为 `9.1.0`，20 个 64 位库通过 16 KB 对齐检查。Flutter `analyze` 和 70 项 Play Integrity、Google Play 订阅及订阅展示专项测试通过。
+
+北京时间 15:07，Play Console 的 `card dev` 内部测试轨道已发布 `231 (1.0.8)`，状态为「有效」「已面向内部测试人员发布」。本次操作只涉及测试包和 `card dev` 内部测试轨道，正式包 `com.cardai.tcg`、正式 Play 轨道、正式签名、生产 API 和生产部署未变。
+
+小米 14 Pro 的 Google Play 下载曾因下载服务连接超时停在 0 字节。`231` 发布后需要重新连接无线 ADB，再核对商店显示的版本和 `com.android.vending` 安装来源。手机端安装、冷启动、Play Integrity 真实回执和真实订阅交易目前未宣称通过。
 ## 客户端兼容与本地验证
 
 设备平台决定登录方式、账号空间及商店。登录完成后，Android 按本次安装的服务器策略展示免费能力和购买入口。首次启动可以先建立游客会话。切换账号时立即撤下上一个账号的权益，购买前重新检查方案、资格和全部价格阶段。Android 删号弹窗提示在 Google Play 取消续订。iOS 继续使用 StoreKit 购买、恢复和到期刷新。
