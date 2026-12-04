@@ -661,9 +661,9 @@ class _Header extends ConsumerWidget {
       builder: (context, constraints) {
         final tabsWidth = overviewWidth + 8 + performanceWidth;
         final entryWidth = !isAndroid || showPlayEntry ? 32.0 : 0.0;
-        // Trim the currency padding before moving it below the Play crown.
+        // Reserve the actual tabs and Play crown width before choosing one row.
         final currencySpace =
-            constraints.maxWidth - tabsWidth - 8 - entryWidth - (showPlayEntry ? 4 : 0);
+            constraints.maxWidth - tabsWidth - 8 - entryWidth;
         final singleRow =
             currencySpace >= (showPlayEntry ? compactCurrencyWidth : currencyWidth);
         final currency = currencyControl(

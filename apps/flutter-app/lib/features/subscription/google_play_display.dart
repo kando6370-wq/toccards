@@ -11,7 +11,6 @@ import 'subscription_store_product.dart';
 final playSubscriptionDisplayFactoryProvider = Provider((ref) {
   return (SubscriptionPageType type) {
     Map<String, dynamic>? presentation;
-    final play = ref.read(playPolicyProvider.notifier);
     final defaults = playFallbackConfig(AppConfig.environment);
     return SubscriptionDisplayController(
       fallback: SubscriptionDisplayConfig(
@@ -35,6 +34,9 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
       retryDelays: const [],
       loadConfig: (_) async {
         presentation = null;
+        if (ref.read(playPolicyProvider).current?.offlineEntitlement != null) {
+          await ref.read(playPolicyProvider.notifier).refresh();
+        }
         presentation = await ref.refresh(
           playDisplayConfigProvider(type).future,
         );
@@ -60,8 +62,13 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
         );
       },
       loadProducts: (requested) async {
+        if (ref.read(playPolicyProvider).current?.package == null) {
+          return <SubscriptionStoreProduct>[];
+        }
         final config = presentation ?? defaults;
-        final catalog = await play.choicesForConfig(config);
+        final catalog = await ref
+            .read(playPolicyProvider.notifier)
+            .choicesForConfig(config);
         final products = [
           for (final choice in catalog.choices)
             if (requested.contains(choice.key))

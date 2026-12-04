@@ -733,6 +733,7 @@ void main() {
   }
 
   for (final (width, textScale, singleRow) in [
+    (359.0, 1.0, true),
     (360.0, 1.0, true),
     (393.0, 1.0, true),
     (360.0, 1.3, false),

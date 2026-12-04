@@ -18,6 +18,7 @@ import '../auth/auth_models.dart';
 import '../../shared/api/api_environment.dart';
 import '../../shared/attribution/app_attribution.dart';
 import 'subscription_display_config.dart';
+import 'subscription_entitlement_cache.dart';
 import 'subscription_revenue_reporter.dart';
 import 'subscription_singular_events.dart';
 
@@ -33,6 +34,7 @@ class PlayPolicy {
     this.product,
     this.expires,
     this.renews,
+    this.offlineEntitlement,
   });
   // Null until the server identifies this session's access policy.
   final bool? metered;
@@ -40,6 +42,22 @@ class PlayPolicy {
   final int? verifiedBuild;
   final String? account, package, product, expires;
   final bool? renews;
+  final VerifiedEntitlementCache? offlineEntitlement;
+
+  AppPremiumState get entitlementState {
+    final cached = offlineEntitlement;
+    if (cached != null) return cached.effectiveState(DateTime.now());
+    if (package == null) return AppPremiumState.unknown;
+    if (premium &&
+        expires != null &&
+        !(DateTime.tryParse(expires!)?.isAfter(DateTime.now()) ?? false)) {
+      return AppPremiumState.unknown;
+    }
+    return premium ? AppPremiumState.premium : AppPremiumState.free;
+  }
+
+  bool get showSubscriptionOffer =>
+      !legacyFree && entitlementState == AppPremiumState.free;
 
   factory PlayPolicy.fromJson(Map<String, dynamic> data) => PlayPolicy(
     metered: switch (data['access_policy']) {
@@ -252,8 +270,61 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         session?.platform != AppPlatform.android) {
       return const PlayPolicy();
     }
-    final policy = await _readPolicy(session!, generation, rebind: true);
-    if (generation == _generation && policy.package != null) {
+    return _loadSessionPolicy(session!, generation);
+  }
+
+  Future<PlayPolicy> _loadSessionPolicy(
+    AuthSession session,
+    int generation,
+  ) async {
+    final owner = session.dataSpaceId;
+    final scope = owner == null || owner.isEmpty
+        ? null
+        : 'google_play:${AppConfig.environment.name}:${session.ownerType.name}:$owner';
+    const storage = SecureSubscriptionEntitlementCacheStorage();
+    final PlayPolicy policy;
+    try {
+      policy = await _readPolicy(session, generation, rebind: true);
+    } on DioException catch (error) {
+      final unavailable = switch (error.type) {
+        DioExceptionType.badResponse =>
+          (error.response?.statusCode ?? 0) >= 500,
+        DioExceptionType.cancel || DioExceptionType.badCertificate => false,
+        _ => true,
+      };
+      if (!unavailable || generation != _generation || scope == null) rethrow;
+      final cached = await storage.readForScope(scope);
+      if (cached == null || generation != _generation) rethrow;
+      _scheduleExpiry(cached.expiresAt, generation);
+      // Offline evidence controls presentation only. No sales, build or quota policy is restored.
+      return PlayPolicy(offlineEntitlement: cached);
+    }
+    if (generation != _generation) return policy;
+    if (scope != null) {
+      final cached = VerifiedEntitlementCache(
+        state: policy.legacyFree && !policy.premium
+            ? AppPremiumState.unknown
+            : policy.entitlementState,
+        verifiedAt: DateTime.now().toUtc(),
+        productId: policy.product,
+        expiresAt: DateTime.tryParse(policy.expires ?? ''),
+        isLifetime:
+            policy.premium &&
+            policy.expires == null &&
+            (policy.product?.isNotEmpty ?? false),
+      );
+      try {
+        await storage.writeForScope(scope, cached);
+      } on Exception {
+        debugPrint('Unable to cache Google Play entitlement');
+      }
+    }
+    if (generation != _generation) return policy;
+    _scheduleExpiry(
+      policy.premium ? DateTime.tryParse(policy.expires ?? '') : null,
+      generation,
+    );
+    if (policy.package != null && _purchases == null) {
       _purchases = ref
           .read(playBillingProvider)
           .purchaseStream
@@ -367,30 +438,18 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
       if (data['singular_delivery'] == true) {
         unawaited(_reportFirstCharge(session, generation));
       }
-      _expiry?.cancel();
-      final expiry = DateTime.tryParse(policy.expires ?? '');
-      if (policy.premium && expiry != null) {
-        _expiry = Timer(
-          expiry.difference(DateTime.now()).isNegative
-              ? Duration.zero
-              : expiry.difference(DateTime.now()),
-          () {
-            if (generation == _generation) {
-              state = AsyncData(
-                PlayPolicy(
-                  metered: policy.metered,
-                  legacyFree: policy.legacyFree,
-                  package: policy.package,
-                  verifiedBuild: policy.verifiedBuild,
-                ),
-              );
-              unawaited(refresh());
-            }
-          },
-        );
-      }
     }
     return policy;
+  }
+
+  void _scheduleExpiry(DateTime? expiry, int generation) {
+    _expiry?.cancel();
+    if (expiry == null || !expiry.isAfter(DateTime.now())) return;
+    _expiry = Timer(expiry.difference(DateTime.now()), () {
+      if (generation != _generation) return;
+      state = const AsyncData(PlayPolicy());
+      unawaited(refresh());
+    });
   }
 
   Future<void> _reportFirstCharge(AuthSession session, int generation) async {
@@ -449,10 +508,12 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     final session = _session, generation = _generation;
     if (session?.platform != AppPlatform.android) return;
     try {
-      final p = await _readPolicy(session!, generation, rebind: true);
+      final p = await _loadSessionPolicy(session!, generation);
       if (generation == _generation) state = AsyncData(p);
-    } on Exception {
-      if (generation == _generation && !state.hasValue) rethrow;
+    } on Exception catch (error, stack) {
+      if (generation != _generation) return;
+      if (!state.hasValue) rethrow;
+      state = AsyncError(error, stack);
     }
   }
 
