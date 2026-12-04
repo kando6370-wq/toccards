@@ -15,6 +15,8 @@ v1.1.4 已于 2026-11-26 原位归档。本版本承接自本日期起的新增�
 
 ## 本期方案
 
+- Android [邮箱注册与登录](../v1.0.0/00-product/modules/auth.md)遇到已注册邮箱时，密码页仅提供登录和找回密码。新邮箱继续进入验证码注册流程。
+
 - [iOS 订阅实际调用链与 Android 对齐](01-flows/subscription-parity.md)涵盖启动、本地兜底、商品审批、购买和恢复。
 
 - [Android Google Play 订阅与上架方案](01-flows/google-play-subscription.md)（交易开放参数待产品及运营确认），含 App 与 Admin 离线交互原型、存量免费用户过渡、订单核算和 iOS 回归条件。
