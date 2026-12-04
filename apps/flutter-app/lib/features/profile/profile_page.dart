@@ -17,7 +17,6 @@ import '../subscription/premium_top_entry.dart';
 import '../subscription/subscription_navigation.dart';
 import '../subscription/subscription_display_config.dart';
 import '../subscription/google_play_controller.dart';
-import '../subscription/google_play_page.dart';
 import '../../shared/analytics/analytics_events.dart';
 import '../../shared/analytics/app_analytics.dart';
 import '../../shared/ui/subscription_restore_result.dart';
@@ -299,20 +298,6 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
                                   source: SubscriptionRestoreSource.profile,
                                 ),
                     ),
-                    if (isAndroid && play?.premium == true)
-                      _MenuRow(
-                        icon: Icons.event,
-                        label: play!.expires == null
-                            ? 'Lifetime Premium'
-                            : '${play.renews == true ? 'Renews' : 'Active until'} ${play.expires!.split('T').first}',
-                        onTap: () => managePlaySubscription(play),
-                      ),
-                    if (isAndroid)
-                      _MenuRow(
-                        icon: Icons.open_in_new,
-                        label: 'Manage in Google Play',
-                        onTap: () => managePlaySubscription(play),
-                      ),
                   ],
                 ),
                 const SizedBox(height: 24),

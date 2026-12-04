@@ -1046,6 +1046,30 @@ void main() {
     expect(other.config?.skus.map((s) => s.copy.name), ['Weekly', 'Yearly']);
   });
 
+  testWidgets(
+    'Android Profile keeps Restore as the only subscription row for Premium users',
+    (tester) async {
+      server.premium = true;
+      await openRoute(tester);
+      final labels = tester.widgetList<Text>(find.byType(Text)).map((text) => text.data);
+      expect(
+        labels
+            .skipWhile((label) => label != 'SUBSCRIBE')
+            .skip(1)
+            .takeWhile((label) => label != 'SUPPORT'),
+        ['Restore'],
+      );
+
+      owned = [purchase(PurchaseStatus.restored)];
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(server.verifications, 1);
+      expect(find.text('Premium restored'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets('manual Android restore shows the test enrollment action once on the paywall', (tester) async {
     await openRoute(tester, '/subscription');
     owned = [purchase(PurchaseStatus.restored)];
