@@ -40,6 +40,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     required DisplayProductLoader loadProducts,
     required TrialEligibilityLoader loadEligibility,
     this.previewConfiguredSkus = false,
+    this.previousPlayConfig,
     this.storeUnavailableMessage =
         'Could not load plans from the App Store. Check your connection.',
     this.loadBudget = const Duration(seconds: 15),
@@ -54,6 +55,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
        _loadProducts = loadProducts,
        _loadEligibility = loadEligibility;
   final SubscriptionDisplayConfig fallback;
+  final SubscriptionDisplayConfig? previousPlayConfig;
   final DisplayConfigLoader _loadConfig;
   final DisplayProductLoader _loadProducts;
   final TrialEligibilityLoader _loadEligibility;
@@ -92,11 +94,11 @@ class SubscriptionDisplayController extends ChangeNotifier {
       ((identical(config, fallback) && _supportsOfflineFallback) || previewConfiguredSkus) &&
       availableSkus.isEmpty &&
       !_hasShownProducts;
-  List<SubscriptionDisplaySku> get availableSkus =>
-      config?.skus
-          .where((sku) => products[sku.productId]?.type == sku.type)
-          .toList(growable: false) ??
-      const [];
+  List<SubscriptionDisplaySku> get availableSkus {
+    final matches = config?.skus.where((sku) => products[sku.productId]?.type == sku.type);
+    if (matches == null) return const [];
+    return (previewConfiguredSkus ? matches.take(3) : matches).toList(growable: false);
+  }
   SubscriptionDisplaySku? get selectedSku {
     for (final sku in config?.skus ?? <SubscriptionDisplaySku>[]) {
       if (sku.productId == selectedId) return sku;
@@ -176,7 +178,42 @@ class SubscriptionDisplayController extends ChangeNotifier {
     errorMessage = null;
     _notify();
     try {
-      if (config == null || refreshConfig || (previewConfiguredSkus && showOfflineFallback)) {
+      if (previewConfiguredSkus) {
+        var candidate = config ?? previousPlayConfig ?? fallback;
+        try {
+          candidate = await _loadConfig(fallback.pageType)
+                  .timeout(configBudget < remaining() ? configBudget : remaining()) ??
+              fallback;
+        } on Object {
+          // A failed refresh preserves the last confirmed placement. A confirmed disable returns null above.
+        }
+        if (!active()) return;
+        List<SubscriptionStoreProduct> quotes = const [];
+        if (remaining() > Duration.zero) {
+          try {
+            quotes = await _loadProducts(candidate.productIds).timeout(remaining());
+          } on Object {
+            // Keep the cards as a preview without a purchasable quote.
+          }
+        }
+        if (!active()) return;
+        config = candidate;
+        products = Map.unmodifiable({for (final product in quotes) product.id: product});
+        _usedFallback = identical(candidate, fallback);
+        final available = availableSkus;
+        _hasShownProducts = available.isNotEmpty;
+        _offlinePreviewActive = !_hasShownProducts;
+        final visible = _hasShownProducts ? available : candidate.skus;
+        if (visible.isNotEmpty) _selectAvailable(visible);
+        if (trialOn && (selectedSku == null || !_validTrial(selectedSku!))) {
+          trialOn = false;
+          _activeTrialSkuId = null;
+        }
+        if (!_hasShownProducts) errorMessage = storeUnavailableMessage;
+        _useConfig(candidate);
+        return;
+      }
+      if (config == null || refreshConfig) {
         SubscriptionDisplayConfig? remote;
         try {
           remote = await _loadConfig(
@@ -263,14 +300,6 @@ class SubscriptionDisplayController extends ChangeNotifier {
           //     unawaited(_qualify(product, cycle, remaining()));
           //   }
           // }
-          return;
-        }
-        if (previewConfiguredSkus && !_usedFallback && config!.skus.isNotEmpty) {
-          products = const {};
-          _hasShownProducts = false;
-          _offlinePreviewActive = true;
-          _selectAvailable(config!.skus);
-          errorMessage = storeUnavailableMessage;
           return;
         }
         if (!_usedFallback &&

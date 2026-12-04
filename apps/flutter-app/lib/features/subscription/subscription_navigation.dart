@@ -9,7 +9,7 @@ import 'subscription_controller.dart';
 final subscriptionPageEntryVisibleProvider = Provider<bool>((ref) {
   if (!ref.watch(appCommercialPolicyProvider).isAndroid) return true;
   final policy = ref.watch(playPolicyProvider).current;
-  return policy != null && policy.package != null && !policy.legacyFree && !policy.premium;
+  return policy?.showSubscriptionOffer == true;
 });
 final subscriptionModalEntryVisibleProvider =
     subscriptionPageEntryVisibleProvider;

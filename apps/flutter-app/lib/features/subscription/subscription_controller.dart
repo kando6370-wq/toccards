@@ -795,8 +795,20 @@ class SubscriptionController extends Notifier<SubscriptionState> {
       );
       _purchasePresentationActive = false;
       _purchaseAnalyticsContext = null;
-      ref.listen(playPolicyProvider, (_, next) {
-        state = state.copyWith(premiumState: _playEntitlement(next.current));
+      ref.listen(playPolicyProvider, (previous, next) {
+        final policy = next.current;
+        final recoveredPremium =
+            previous?.current?.offlineEntitlement?.state == AppPremiumState.free &&
+            policy?.premium == true &&
+            !_purchasePresentationActive &&
+            !state.isRestoring;
+        state = state.copyWith(
+          premiumState: policy?.entitlementState ?? AppPremiumState.unknown,
+          resultEvent: recoveredPremium
+              ? SubscriptionResultEvent.externalPremium
+              : null,
+          resultEventCount: recoveredPremium ? state.resultEventCount + 1 : null,
+        );
       });
       final play = ref.read(playPolicyProvider.notifier);
       final events = play.events.listen((message) {
@@ -836,7 +848,8 @@ class SubscriptionController extends Notifier<SubscriptionState> {
       });
       ref.onDispose(() => unawaited(events.cancel()));
       return SubscriptionState(
-        premiumState: _playEntitlement(ref.read(playPolicyProvider).current),
+        premiumState: ref.read(playPolicyProvider).current?.entitlementState ??
+            AppPremiumState.unknown,
       );
     }
     ref.watch(
@@ -1085,13 +1098,6 @@ class SubscriptionController extends Notifier<SubscriptionState> {
     }
   }
 
-  AppPremiumState _playEntitlement(PlayPolicy? policy) =>
-      policy == null || policy.package == null
-      ? AppPremiumState.unknown
-      : policy.premium
-      ? AppPremiumState.premium
-      : AppPremiumState.free;
-
   Future<AppPremiumState> refreshEntitlement({bool showFailure = true}) async {
     if (ref.read(appCommercialPolicyProvider).isAndroid) {
       await ref.read(authControllerProvider.notifier).startupComplete;
@@ -1115,7 +1121,8 @@ class SubscriptionController extends Notifier<SubscriptionState> {
       }
       return ref.mounted &&
               owner == ref.read(authControllerProvider).session?.dataSpaceId
-          ? _playEntitlement(ref.read(playPolicyProvider).current)
+          ? (ref.read(playPolicyProvider).current?.entitlementState ??
+                AppPremiumState.unknown)
           : AppPremiumState.unknown;
     }
     final result = await _refreshEntitlementResult(showFailure: showFailure);
@@ -1298,6 +1305,7 @@ class SubscriptionController extends Notifier<SubscriptionState> {
         isRestoring: false,
         isLoading: false,
         restoreSource: source,
+        errorMessage: message == playTestSpaceRequiredMessage ? message : null,
         resultEvent: event,
         resultEventCount: state.resultEventCount + 1,
       );
