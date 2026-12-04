@@ -973,6 +973,8 @@ void main() {
     await tester.tap(find.text('Open email auth'));
     await tester.pumpAndSettle();
     await _continueWithEmail(tester, ' PERSON@example.com ');
+    expect(find.text("Don't have an account?"), findsOneWidget);
+    expect(find.text('Create account'), findsOneWidget);
 
     final passwordField = find.byType(TextFormField);
     await tester.enterText(passwordField, 'password123');
@@ -1857,6 +1859,8 @@ void main() {
       await tester.tap(find.text('Open email auth'));
       await tester.pumpAndSettle();
       await _continueWithEmail(tester, 'person@example.com');
+      expect(find.text("Don't have an account?"), findsNothing);
+      expect(find.text('Create account'), findsNothing);
 
       await _expectReachableAboveAndroidIme(tester, find.byType(TextFormField));
       await _expectReachableAboveAndroidIme(
