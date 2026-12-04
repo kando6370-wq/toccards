@@ -22,6 +22,17 @@ import 'subscription_entitlement_cache.dart';
 import 'subscription_revenue_reporter.dart';
 import 'subscription_singular_events.dart';
 
+const playTestSpaceRequiredMessage =
+    'Test purchase received. Ask your administrator to enable this test account, then tap Restore.';
+
+bool _testSpaceRequired(Object error) =>
+    error is DioException &&
+    error.response?.statusCode == 403 &&
+    (switch (error.response?.data) {
+      {'error': {'code': 'GOOGLE_PLAY_TEST_SPACE_REQUIRED'}} => true,
+      _ => false,
+    });
+
 class PlayPolicy {
   const PlayPolicy({
     this.metered,
@@ -335,10 +346,12 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
                 if (result != null && generation == _generation) {
                   _events.add(result);
                 }
-              } catch (_) {
+              } catch (error) {
                 if (generation == _generation) {
                   _events.add(
-                    'Purchase is syncing. You can retry from Profile.',
+                    _testSpaceRequired(error)
+                        ? playTestSpaceRequiredMessage
+                        : 'Purchase is syncing. You can retry from Profile.',
                   );
                 }
               }
@@ -548,7 +561,25 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     if (config == null) {
       return (title: 'Premium', choices: <PlayChoice>[]);
     }
-    final plans = (config['plans'] as List).whereType<Map>().toList();
+    return (
+      title: config['title'] as String,
+      choices: await _quotedPlans(
+        (config['plans'] as List).whereType<Map>(),
+        storeLabels: config['fallback'] == true,
+      ),
+    );
+  }
+
+  Future<List<PlayChoice>> displayQuotes(Set<String> ids) => _quotedPlans([
+    for (final id in ids)
+      if (id.split('/') case [final product, final base, final offer])
+        {'product_id': product, 'base_plan_id': base, 'offer_id': offer},
+  ], storeLabels: true);
+
+  Future<List<PlayChoice>> _quotedPlans(
+    Iterable<Map> plans, {
+    required bool storeLabels,
+  }) async {
     final store = await ref
         .read(playBillingProvider)
         .queryProductDetails(
@@ -569,7 +600,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
             PlayChoice(
               product,
               null,
-              plan['label'] as String,
+              plan['label'] as String? ?? product.title,
               plan['is_default'] == true,
               buyOption: plan['offer_id'] as String,
             ),
@@ -591,7 +622,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
             PlayChoice(
               product,
               offer,
-              config['fallback'] == true
+              storeLabels
                   ? _playRenewalLabel(offer.pricingPhases.last.billingPeriod)
                   : plan['label'] as String,
               plan['is_default'] == true,
@@ -600,7 +631,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         }
       }
     }
-    return (title: config['title'] as String, choices: choices);
+    return choices;
   }
 
   Future<bool> buy(SubscriptionPageType placement, PlayChoice selected) async {
@@ -704,6 +735,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
           'No subscription found. Check your Play and app accounts.';
     } catch (e) {
       if (silent) return 'Sync pending';
+      if (_testSpaceRequired(e)) return playTestSpaceRequiredMessage;
       if (e is DioException && e.response?.statusCode == 403) {
         return 'This purchase cannot be restored to this account. Contact support.';
       }

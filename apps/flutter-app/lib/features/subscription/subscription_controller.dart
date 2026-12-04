@@ -1305,6 +1305,7 @@ class SubscriptionController extends Notifier<SubscriptionState> {
         isRestoring: false,
         isLoading: false,
         restoreSource: source,
+        errorMessage: message == playTestSpaceRequiredMessage ? message : null,
         resultEvent: event,
         resultEventCount: state.resultEventCount + 1,
       );

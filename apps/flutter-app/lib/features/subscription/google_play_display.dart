@@ -3,14 +3,21 @@ import 'package:in_app_purchase_android/billing_client_wrappers.dart';
 import 'package:subscription_core/subscription_core.dart';
 
 import '../../shared/api/api_environment.dart';
+import '../auth/auth_controller.dart';
 import 'google_play_controller.dart';
 import 'subscription_display_config.dart';
 import 'subscription_display_controller.dart';
 import 'subscription_store_product.dart';
 
 final playSubscriptionDisplayFactoryProvider = Provider((ref) {
+  ref.watch(authControllerProvider.select((a) => (
+    a.session?.ownerType,
+    a.session?.dataSpaceId,
+    a.session?.userId,
+    a.session?.anonymousId,
+  )));
+  final confirmed = <SubscriptionPageType, SubscriptionDisplayConfig?>{};
   return (SubscriptionPageType type) {
-    Map<String, dynamic>? presentation;
     final defaults = playFallbackConfig(AppConfig.environment);
     return SubscriptionDisplayController(
       fallback: SubscriptionDisplayConfig(
@@ -29,53 +36,51 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
         ],
       ),
       previewConfiguredSkus: true,
+      previousPlayConfig: confirmed[type],
       storeUnavailableMessage:
           'No plans are available from Google Play. Check your account and retry.',
       retryDelays: const [],
       loadConfig: (_) async {
-        presentation = null;
         if (ref.read(playPolicyProvider).current?.offlineEntitlement != null) {
           await ref.read(playPolicyProvider.notifier).refresh();
         }
-        presentation = await ref.refresh(
-          playDisplayConfigProvider(type).future,
-        );
-        final config = presentation;
-        if (config == null || config['fallback'] == true) return null;
-        if (config['display'] case final Map display) {
-          return SubscriptionDisplayConfig.fromJson(display, type);
+        final provider = playDisplayConfigProvider(type);
+        final config = await ref.refresh(provider.future);
+        if (ref.read(playPolicyProvider).current?.offlineEntitlement != null) {
+          throw StateError('Play configuration is offline');
         }
-        return SubscriptionDisplayConfig(
-          pageType: type,
-          skus: [
-            for (final plan in (config['plans'] as List).whereType<Map>())
-              SubscriptionDisplaySku(
-                productId:
-                    '${plan['product_id']}/${plan['base_plan_id']}/${plan['offer_id'] ?? ''}',
-                isDefault: plan['is_default'] == true,
-                type: plan['base_plan_id'] == ''
-                    ? DisplayProductType.nonConsumable
-                    : DisplayProductType.subscription,
-                copy: SubscriptionCopy(name: plan['label'] as String),
-              ),
-          ],
-        );
+        SubscriptionDisplayConfig? display;
+        if (config != null && config['fallback'] != true) {
+          display = config['display'] is Map
+              ? SubscriptionDisplayConfig.fromJson(config['display'], type)
+              : SubscriptionDisplayConfig(
+                  pageType: type,
+                  skus: [
+                    for (final plan in (config['plans'] as List).whereType<Map>())
+                      SubscriptionDisplaySku(
+                        productId: '${plan['product_id']}/${plan['base_plan_id']}/${plan['offer_id'] ?? ''}',
+                        isDefault: plan['is_default'] == true,
+                        type: plan['base_plan_id'] == ''
+                            ? DisplayProductType.nonConsumable
+                            : DisplayProductType.subscription,
+                        copy: SubscriptionCopy(name: plan['label'] as String),
+                      ),
+                  ],
+                );
+        }
+        if (identical(ref.read(provider).asData?.value, config)) {
+          confirmed[type] = display;
+        }
+        return display;
       },
       loadProducts: (requested) async {
-        if (ref.read(playPolicyProvider).current?.package == null) {
-          return <SubscriptionStoreProduct>[];
-        }
-        final config = presentation ?? defaults;
-        final catalog = await ref
-            .read(playPolicyProvider.notifier)
-            .choicesForConfig(config);
-        final products = [
-          for (final choice in catalog.choices)
-            if (requested.contains(choice.key))
-              if (playStoreProduct(choice) case final product?) product,
+        if (ref.read(playPolicyProvider).current?.package == null) return [];
+        // Each lookup uses the IDs from its own configuration, even if another refresh finishes late.
+        final quotes = await ref.read(playPolicyProvider.notifier).displayQuotes(requested);
+        return [
+          for (final choice in quotes)
+            if (playStoreProduct(choice) case final product?) product,
         ];
-        // A published editor configuration can reference trial offers in addition to its three cards.
-        return config['display'] == null ? products.take(3).toList() : products;
       },
       loadEligibility: (_) async => TrialEligibility.unknown,
     );

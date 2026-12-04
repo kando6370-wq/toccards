@@ -14,7 +14,6 @@ import 'package:kando_app/shared/ui/toast.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../shared/analytics/app_analytics.dart';
-import '../auth/auth_controller.dart';
 import '../profile/profile_actions.dart';
 import '../../shared/platform/app_commercial_policy.dart';
 import 'google_play_controller.dart';
@@ -179,13 +178,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
     final state = ref.watch(subscriptionControllerProvider);
     final playPolicy = _play ? ref.watch(playPolicyProvider).current : null;
     if (_play) {
-      ref.listen(authControllerProvider.select((a) => a.session?.dataSpaceId), (
-        old,
-        next,
-      ) {
-        if (old == next) return;
+      ref.listen(playSubscriptionDisplayFactoryProvider, (_, factory) {
         _display?.dispose();
-        _display = ref.read(playSubscriptionDisplayFactoryProvider)(
+        _display = factory(
           widget.sheet ? SubscriptionPageType.modal : SubscriptionPageType.page,
         )..addListener(_onDisplayChanged);
         unawaited(_display!.load());
@@ -287,6 +282,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
               type: SubscriptionRestoreResultType.notFound,
             );
           case SubscriptionResultEvent.restoreFailed:
+            if (_play && next.errorMessage == playTestSpaceRequiredMessage) break;
             showSubscriptionRestoreResult(
               context,
               type: SubscriptionRestoreResultType.failed,
@@ -308,7 +304,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
       }
       if (next.errorMessage != null &&
           next.errorMessage != previous?.errorMessage &&
-          context.mounted) {
+          context.mounted &&
+          (!_play || ModalRoute.of(context)?.isCurrent == true)) {
         showKandoTopToast(
           context,
           message: next.errorMessage!,
@@ -441,7 +438,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                     : const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
               ),
               child:
-                  (!showOfflineFallback && loading) ||
+                  (!showOfflineFallback && loading && (!_play || display?.config == null)) ||
                       state.isPurchasing ||
                       (display?.isVerifying ?? false)
                   ? const SizedBox.square(

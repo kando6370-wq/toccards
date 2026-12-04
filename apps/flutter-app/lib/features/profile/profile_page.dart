@@ -200,6 +200,7 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
                 type: SubscriptionRestoreResultType.notFound,
               );
             case SubscriptionResultEvent.restoreFailed:
+              if (isAndroid && next.errorMessage == playTestSpaceRequiredMessage) break;
               showSubscriptionRestoreResult(
                 context,
                 type: SubscriptionRestoreResultType.failed,
@@ -212,7 +213,8 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
         }
         if (next.errorMessage != null &&
             next.errorMessage != previous?.errorMessage &&
-            context.mounted) {
+            context.mounted &&
+            (!isAndroid || ModalRoute.of(context)?.isCurrent == true)) {
           showKandoTopToast(
             context,
             message: next.errorMessage!,
