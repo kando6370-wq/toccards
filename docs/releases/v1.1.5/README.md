@@ -21,6 +21,8 @@ v1.1.4 已于 2026-11-26 原位归档。本版本承接自本日期起的新增�
 
 - [Google Play 订阅配置内部包 1.0.8+221](05-delivery/google-play-internal-221.md)记录已发布的 Internal 版本、订阅入口及账号权限。
 
+- [Google Play beta 内测版 1.0.8+233](05-delivery/google-play-beta-internal-233.md)记录 Android 启动订阅与离线展示修复的内测发布。
+
 - 客户端、服务端与后台的本地实现、默认开关、双端回归和商业化验收见 [Google Play 订阅与对账](03-data-api/google-play.md)。
 
 ## 文档路由
