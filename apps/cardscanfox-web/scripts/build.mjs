@@ -10,7 +10,7 @@ import { compileFromProject } from './compile-articles.mjs';
 await import('./import-legacy.mjs');
 await compileFromProject();
 const { resolvePage, allStaticPaths, errorPage, legacyPages }=await import('../src/render.mjs');
-const { validateIndexPolicy }=await import('../src/publication.mjs');validateIndexPolicy();
+const { validateIndexPolicy, publicSitemap, sitemapIndex }=await import('../src/publication.mjs');validateIndexPolicy();
 const { catalogVersion }=await import('@kando/website-content');
 const root=new URL('../',import.meta.url),dist=new URL('dist/',root),staging=new URL('.local/build-'+randomUUID()+'/',root),previous=new URL('.local/previous-dist/',root);
 const visible=n=>['script','style','noscript'].includes(n.tagName)?'':n.nodeName==='#text'?n.value:(n.childNodes??[]).map(visible).join('');
@@ -21,7 +21,9 @@ try{
  await cp(new URL('public/',root),staging,{recursive:true});
  await build({entryPoints:[fileURLToPath(new URL('src/etb-calculator.mjs',root))],outfile:fileURLToPath(new URL('assets/etb-calculator.js',staging)),bundle:true,platform:'browser',format:'esm',target:'es2022'});
  await cp(new URL('src/etb-calculator.css',root),new URL('assets/etb-calculator.css',staging));
- await copyCatalogSitemaps(process.env.CATALOG_SITEMAPS_DIR??fileURLToPath(new URL('content/sitemaps/',root)),fileURLToPath(new URL('sitemaps/',staging)),{allowedCardPaths:indexPolicy.rollout?.enabled===true?new Set(indexPolicy.rollout.allowedPaths.filter(path=>path.startsWith('/cards/'))):null});
+ const catalogSitemaps = await copyCatalogSitemaps(process.env.CATALOG_SITEMAPS_DIR??fileURLToPath(new URL('content/sitemaps/',root)),fileURLToPath(new URL('sitemaps/',staging)),{allowedCardPaths:indexPolicy.rollout?.enabled===true?new Set(indexPolicy.rollout.allowedPaths.filter(path=>path.startsWith('/cards/'))):null});
+ await writeFile(new URL('sitemap.xml',staging),sitemapIndex(catalogSitemaps.shards));
+ await writeFile(new URL('sitemaps/site.xml',staging),publicSitemap());
  for(const path of allStaticPaths){
   const result=resolvePage(new URL(path,'https://tcgcard.fun'));if(result.status!==200)throw new Error('Build route failed: '+path);
   const legacy=legacyPages.find(p=>p.path===path);

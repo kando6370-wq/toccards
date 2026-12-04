@@ -2587,7 +2587,7 @@
           "alt": "CardScanFox scan and candidate review screen"
         }
       ],
-      "htmlSha256": "a414ffcca40f6fd4d790ede6efba72adb3bee0341d2cf6d0cf5cbf9a682ee0da",
+      "htmlSha256": "a58c128fdbfd03d8245fb7c86ab6ecb90d1f0647faa20b3b485fb627e4135eb1",
       "localPublicFile": "apps/marketing-web/public/blog/scanning-cards-from-watsontcg.html",
       "localBodyMatchesLive": false,
       "newProjectMigrationStatus": "notImplemented",

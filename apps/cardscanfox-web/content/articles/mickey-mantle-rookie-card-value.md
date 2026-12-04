@@ -1,5 +1,9 @@
 Mickey Mantle card value depends on the year, set, card number, authenticity, condition, and grade. The phrase “Mickey Mantle rookie card” is also used for two different cards, so identification comes before pricing.
 
+## Comparing December auction results
+
+If you are pricing a holiday gift, start with completed sales for the same issue and grade. Record the sale date, grading company and whether the reported total includes the buyer’s premium. If December has few comparable sales, include older dated results and show their dates. An asking price alone tells you little about what a buyer paid.
+
 ## Which Mickey Mantle card is the rookie?
 
 The **1951 Bowman #253** is generally recognized as Mickey Mantle's true rookie card. The **1952 Topps #311** is his first Topps card and one of the most important vintage baseball cards, but it is often described as a rookie card in listings and collector conversations.

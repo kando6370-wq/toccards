@@ -5,7 +5,7 @@ import {htmlCacheKey,htmlEtag,conditionalHtml} from '../src/html-cache.mjs';
 import { readBoundedJson } from '../src/read-json.mjs';
 import { resolveServicePage } from '../src/live-render.mjs';
 import { CatalogResponseError } from '../src/catalog-error.mjs';
-import { publishHtml, publicSitemap, sitemapIndex, mayIndex } from '../src/publication.mjs';
+import { publishHtml, mayIndex } from '../src/publication.mjs';
 import { createRenderer, resolvePage, errorPage, legacyByPath } from '../src/render.mjs';
 import { scheduleCrawlerHit, type CrawlerReportingEnv } from './pvuv-crawlers';
 
@@ -51,14 +51,8 @@ export function createWebsiteHandler({publicPreview=false}={}) { return {
   if(pathname==='/robots.txt'){headers.set('Content-Type','text/plain; charset=utf-8');return new Response(request.method==='HEAD'?null:production?'User-agent: *\nAllow: /\nDisallow: /site-api/\nSitemap: https://tcgcard.fun/sitemap.xml\n':'User-agent: *\nDisallow: /\n',{headers});}
   if(pathname==='/sitemap.xml'||pathname.startsWith('/sitemaps/')){
    if(!production)return new Response('The review deployment does not publish a sitemap.',{status:404,headers});
-   headers.set('Content-Type','application/xml; charset=utf-8');
-   if(pathname==='/sitemaps/site.xml')return new Response(request.method==='HEAD'?null:publicSitemap(),{headers});
-   try{const asset=await env.ASSETS.fetch(new Request('https://site-assets.internal/sitemaps/catalog-manifest.json'));const manifest=asset.ok&&asset.headers.get('Content-Type')?.includes('json')?await readBoundedJson(asset):{shards:[]};
-    if(!Array.isArray(manifest.shards))throw new Error('Invalid sitemap manifest');
-    if(pathname==='/sitemap.xml')return new Response(request.method==='HEAD'?null:sitemapIndex(manifest.shards),{headers});
-    if(!manifest.shards.some((s:{path:string})=>s.path===pathname))return new Response('Not found',{status:404,headers});
-    const source=await env.ASSETS.fetch(request);if(!source.ok)throw new Error('Missing sitemap asset');return new Response(request.method==='HEAD'?null:source.body,{headers});
-   }catch{return new Response('Sitemap temporarily unavailable',{status:503,headers});}
+   if (!/^\/(?:sitemap\.xml|sitemaps\/(?:site|cards-\d{5})\.xml)$/.test(pathname)) return new Response('Not found',{status:404,headers});
+   return env.ASSETS.fetch(request);
   }
   const consolidated=redirectLocation(pathname,url.search);if(consolidated){headers.set('Location',consolidated);headers.set('Cache-Control','public, max-age=3600');return new Response(null,{status:301,headers});}
   if(pathname.endsWith('.html')){const canonical=pathname==='/index.html'?'/':pathname==='/blog/index.html'?'/blog/':pathname.slice(0,-5);if(legacyByPath.has(canonical)){headers.set('Location',canonical+url.search);return new Response(null,{status:308,headers});}}
