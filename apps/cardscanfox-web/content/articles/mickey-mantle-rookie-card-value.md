@@ -33,8 +33,8 @@ Use these tiers as a way to organize comparable sales. They are not live quotes 
 
 | Year and card | Lower grade or damaged copy | Mid-grade copy | High grade or exceptional copy |
 | --- | --- | --- | --- |
-| 1951 Bowman #253 | Compare authenticated Good or lower-grade results and check for trimming, paper loss, creases, and stains. | Compare the same grading company and grade, such as a PSA 5 or PSA 6 result, when a dated sale is available. | High-grade examples are scarce. Use an exact grade and dated sale rather than applying a multiplier to the PSA Good 2 example above. |
-| 1952 Topps #311 | Authenticity, alteration, centering, and surface damage can move a copy into a very different price band. | Compare the same grade and qualifier, and keep the population report beside the sale history. | PSA 9 and PSA 10 references can be far apart because top-grade supply is limited. Verify the grade, qualifier, and sale date before using a result. |
+| 1951 Bowman #253 | **USD 18,910** — PSA Good 2, Heritage Auctions, **October 25, 2026**. This is the only dated 1951 Bowman sale in the cited sources. | **No dated PSA 5–6 result in the cited sources.** Do not turn the Good 2 sale into a mid-grade estimate. | **No dated PSA 7+ result in the cited sources.** Verify an exact grade and sale before assigning a high-grade figure. |
+| 1952 Topps #311 | **USD 28,690–45,650** — PSA grades 1–2, sales on **September 25, 2025** and **July 24, 2025**. | **USD 126,000–153,100** — PSA 5–6, sales on **August 13, 2023** and **March 8, 2025**. | **USD 246,000–1,560,000** — PSA 7–8, sales on **December 2, 2023** and **February 28, 2022**. |
 
 For any tier, inspect centering on both sides, corner wear, edge chipping, surface scratches, creases, and paper loss. A reprint, proxy, trimmed card, recolored card, or altered stock should stay out of the same comparison set as an original. Read the holder label and certification details for a graded card, and compare the reverse design, stock, print quality, and dimensions when a card is raw. If evidence is missing, keep the price comparison unresolved instead of filling the gap with another year or grade.
 
