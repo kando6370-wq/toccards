@@ -1303,10 +1303,10 @@
       "path": "/one-piece-card-scanner",
       "file": "one-piece-card-scanner.html",
       "status": 200,
-      "bytes": 15123,
+      "bytes": 14951,
       "title": "One Piece Card Scanner & Value Checker | CardScanFox",
       "h1": [
-        "One Piece card scanner and value tracker."
+        "One Piece card scanner"
       ],
       "h2": [
         "Compare the artwork before confirming the match.",
@@ -1357,7 +1357,7 @@
           "alt": ""
         }
       ],
-      "htmlSha256": "20a71ed04b1918c4edbaadfab3be5004e2e64ba45cca51254748a82bc94eea40",
+      "htmlSha256": "0d257f3ad3244aba4f29dafb6723f706df2d66fda4eadd26a201e38b2b552ea6",
       "localPublicFile": "apps/marketing-web/public/one-piece-card-scanner.html",
       "localBodyMatchesLive": false,
       "newProjectMigrationStatus": "notImplemented",

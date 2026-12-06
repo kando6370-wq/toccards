@@ -10,7 +10,7 @@ function connectionString(env: Env): string {
  if (typeof local === 'string' && local) return local;
  throw new Error('CATALOG_READ_CONNECTION_NOT_CONFIGURED');
 }
-const allowedParams = new Set(['q', 'game', 'set', 'language', 'finish', 'price', 'sort', 'page', 'pageSize', 'days', 'series', 'condition', 'grader', 'path', 'after', 'before']);
+const allowedParams = new Set(['q', 'game', 'set', 'language', 'finish', 'price', 'sort', 'page', 'pageSize', 'days', 'series', 'condition', 'grader', 'path', 'after', 'before', 'card_ref', 'id']);
 export function createWebsiteService(read = withReadOnlyCatalog) {
  return {
   async fetch(request: Request, env: Env, context?: ExecutionContext): Promise<Response> {
@@ -46,7 +46,7 @@ export function createWebsiteService(read = withReadOnlyCatalog) {
      return respond({success:true,data:{...websiteSnapshot.boards[kind],generatedAt:websiteSnapshot.generatedAt,anchorDate:websiteSnapshot.anchorDate},meta:{requestId,catalogVersion:websiteSnapshot.catalogVersion,datasetMode:'published-read-only',snapshotCapturedAt:websiteSnapshot.generatedAt,directorySnapshot:false,versionScope:'ranking-snapshot'}});
     }
 
-    if (!['/health', '/games', '/cards', '/prices', '/sets', '/page-data'].includes(path) && !/^\/(?:cards\/[^/]+(?:\/trend)?|sets\/[^/]+)$/.test(path)) return respond({ success: false, error: { code: 'NOT_FOUND', requestId } }, 404);
+    if (!['/health', '/games', '/cards', '/prices', '/sets', '/page-data', '/price-tracker'].includes(path) && !/^\/(?:cards\/[^/]+(?:\/trend)?|sets\/[^/]+)$/.test(path)) return respond({ success: false, error: { code: 'NOT_FOUND', requestId } }, 404);
     if (path.endsWith('/trend') && url.searchParams.has('days') && url.searchParams.get('days') !== '30') return respond({ success: false, error: { code: 'INVALID_QUERY', requestId } }, 400);
     const normalized = new URLSearchParams([...url.searchParams].sort(([a], [b]) => a.localeCompare(b)));
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('prod-catalog|'+(env.CF_VERSION_METADATA?.id??'local')+'|'+path + '?' + normalized));
@@ -63,6 +63,7 @@ export function createWebsiteService(read = withReadOnlyCatalog) {
      if (path === '/health') data = { status: 'ok', mode: 'published-read-only',refresh:await readRefreshStatus(env.SITE_CACHE) };
      else if (path === '/games') data = { items: meta.games };
      else if (path === '/page-data') data = await store.pageData(url.searchParams, meta);
+     else if (path === '/price-tracker') data = await store.tracker(url.searchParams, meta);
      else if (path === '/cards' || path === '/prices') data = await store.listCards(url.searchParams, meta);
      else if (path === '/sets') data = await store.listSets(url.searchParams, meta);
      else if (path.endsWith('/trend')) data = await store.trend(decodeURIComponent(path.split('/')[2]), url.searchParams, meta);

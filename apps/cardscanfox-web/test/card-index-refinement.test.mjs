@@ -196,6 +196,8 @@ test('new positive sets are explicit owners and the seven-card discovery artifac
  const siteLocations=[...publicSitemap().matchAll(/<loc>([^<]+)<\/loc>/g)].map(match=>match[1]);
  const baselineSiteCount=88;
  const addedGuides=[
+  '/pokemon-card-price-tracker',
+  '/blog/what-does-psa-10-mean',
   '/blog/delta-reign-etb',
   '/blog/aura-seeker-card-list',
   '/cyberpunk-tcg-card-list',

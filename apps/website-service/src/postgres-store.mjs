@@ -20,6 +20,8 @@ const priceColumns = `s.series_id::text AS series_id, src.source_code, src.displ
  snap.observed_on::text AS observed_on,snap.amount_micros::text AS amount_micros,snap.change_7d_percent::text AS change_7d_percent,
  snap.baseline_1d_on::text AS baseline_1d_on,snap.baseline_1d_amount_micros::text AS baseline_1d_amount_micros,
  snap.baseline_7d_on::text AS baseline_7d_on,snap.baseline_7d_amount_micros::text AS baseline_7d_amount_micros,
+ snap.baseline_30d_on::text AS baseline_30d_on,snap.baseline_30d_amount_micros::text AS baseline_30d_amount_micros,
+ snap.change_30d_percent::text AS change_30d_percent,
  pub.batch_id::text AS batch_id,pub.scope_code`;
 const priceFrom = `FROM price_series s JOIN price_source src ON src.source_id=s.source_id AND src.is_active IS TRUE
  JOIN published pub ON pub.source_id=s.source_id JOIN price_current_snapshot snap ON snap.batch_id=pub.batch_id AND snap.series_id=s.series_id`;
@@ -28,7 +30,7 @@ const activePrice = `s.is_active AND s.currency_code='USD'`;
 const catalogColumns = `c.product_id,c.game_id,c.game,c.set_id,c.set_name,c.set_code,c.number,c.name,c.rarity,c.product_type_name,c.updated_at`;
 function priceContext(p) {
  if (!p?.series_id) return null;
- return { seriesId:p.series_id, source:p.source_code, sourceLabel:p.source_label, metric:p.metric_code, currency:'USD', language:p.language_name??p.language_code, finish:p.finish_name??p.finish_code, grader:p.grader_code, gradeMin:p.grade_min_x10===null?null:Number(p.grade_min_x10)/10, gradeMax:p.grade_max_x10===null?null:Number(p.grade_max_x10)/10, condition:p.condition_name??p.condition_code, amountMicros:p.amount_micros, amount:usd(p.amount_micros), priceAsOf:p.observed_on, status:'available', catalogVersion:`published-${p.batch_id}` };
+ return { seriesId:p.series_id, source:p.source_code, sourceLabel:p.source_label, metric:p.metric_code, currency:'USD', language:p.language_name??p.language_code, finish:p.finish_name??p.finish_code, grader:p.grader_code, gradeMin:p.grade_min_x10===null?null:Number(p.grade_min_x10)/10, gradeMax:p.grade_max_x10===null?null:Number(p.grade_max_x10)/10, condition:p.condition_name??p.condition_code, amountMicros:p.amount_micros, amount:usd(p.amount_micros), priceAsOf:p.observed_on, baseline30dOn:p.baseline_30d_on??null, baseline30dAmount:usd(p.baseline_30d_amount_micros), change30dPercent:p.change_30d_percent===null||p.change_30d_percent===undefined?null:Number(p.change_30d_percent), status:'available', catalogVersion:`published-${p.batch_id}` };
 }
 function setId(row) { const existing=reviewCards.find(c=>c.set_name===row.set_name&&c.set_code===row.set_code&&c.game.toLowerCase()===String(row.game).toLowerCase()); return existing?.publicSetId??'db-'+row.set_id; }
 function cardRecord(row, games) {
@@ -94,13 +96,32 @@ export function createPostgresStore(query) {
   points.set(end,{date:end,price:ref.amount});
   return {publicCardId:id,days:30,currency:'USD',status:points.size>1?'available':'insufficient',points:[...points.values()].sort((a,b)=>a.date.localeCompare(b.date)),reference:ref,windowStart:start,windowEnd:end,condition:ref.condition,grader:ref.grader};
  }
+ async function tracker(params,ctx) {
+  const cardRef=text(params.get('card_ref')||params.get('id')||'');
+  const queryText=text(params.get('q')||'');
+  const days=number(params.get('days'),365,365);
+  let card=cardRef?await getCard(cardRef,new URLSearchParams(),ctx):null;
+  if(!card&&queryText){const result=await listCards(new URLSearchParams({q:queryText,pageSize:'1'}),ctx);card=result.items[0]??null;}
+  if(!card)return {status:'empty',card:null,raw:null,psa10:null};
+  const rows=await query(`${published} SELECT ${priceColumns} ${priceFrom} WHERE ${activePrice} AND s.card_ref=$1 ORDER BY ${preferred} LIMIT 201`,[card.publicCardId]);
+  const contexts=rows.map(priceContext).filter(Boolean);
+  const raw=contexts.find(row=>String(row.grader).toUpperCase()==='RAW')??null;
+  const psa10=contexts.find(row=>String(row.grader).toUpperCase()==='PSA'&&row.gradeMin===10&&row.gradeMax===10)??null;
+  const end=raw?.priceAsOf??card.price_as_of??ctx.anchorDate;
+  const start=shift(end,-(days-1));
+  const ids=[raw?.seriesId,psa10?.seriesId].filter(Boolean);
+  const history=ids.length?await query(`SELECT h.series_id::text AS series_id,h.points FROM price_history_month h JOIN price_series s ON s.series_id=h.series_id JOIN price_ingest_batch hb ON hb.batch_id=h.last_batch_id AND hb.source_id=s.source_id AND hb.status IN ('published','superseded') WHERE h.series_id IN (${ids.map((_,i)=>'$'+(i+1)).join(',')}) AND h.month_start BETWEEN date_trunc('month',$${ids.length+1}::date)::date AND date_trunc('month',$${ids.length+2}::date)::date AND EXISTS(SELECT 1 FROM current_price_pointer p JOIN price_ingest_batch b ON b.batch_id=p.batch_id AND b.scope_code=p.scope_code AND b.source_id=s.source_id AND b.status='published' WHERE p.scope_code=hb.scope_code AND p.scope_code LIKE 'current:%') ORDER BY h.month_start`,[...ids,start,end]):[];
+  const bySeries=new Map();for(const row of history){const list=typeof row.points==='string'?JSON.parse(row.points):row.points;const points=bySeries.get(row.series_id)??new Map();for(const point of list??[]){const date=point.d??point.date;const price=point.a!==undefined?usd(point.a):point.price;if(/^\d{4}-\d{2}-\d{2}$/.test(date??'')&&Number.isFinite(Number(price))&&date>=start&&date<=end)points.set(date,{date,price:Number(price)});}bySeries.set(row.series_id,points);}
+  const seriesFor=ref=>{if(!ref)return [];const points=bySeries.get(String(ref.seriesId))??new Map();if(ref.priceAsOf&&ref.amount!==null)points.set(ref.priceAsOf,{date:ref.priceAsOf,price:ref.amount});return [...points.values()].sort((a,b)=>a.date.localeCompare(b.date));};
+  return {status:'available',card,raw:raw?{...raw,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end};
+ }
  async function listSets(params,ctx) {
   const page=number(params.get('page'),1,500),pageSize=number(params.get('pageSize'),24,48),q=text(params.get('q')),game=text(params.get('game'));
   const g=game&&game!=='all'?ctx.games.find(g=>g.slug===game||g.id===game):null;if(game&&game!=='all'&&!g)throw new CatalogInputError('Unknown game.');
   const rows=await query(`SELECT set_id,game,name,set_code,total_cards,count(*) OVER()::text AS matched_total FROM sets s WHERE ($1='' OR lower(s.name||' '||coalesce(s.set_code,'')) LIKE $1) AND ($2='' OR lower(s.game)=lower($2)) AND EXISTS(SELECT 1 FROM games g WHERE lower(g.name)=lower(s.game) AND g.load=1) ORDER BY s.name,s.set_id LIMIT $3 OFFSET $4`,[q?'%'+q.toLowerCase().replace(/[\\%_]/g,'\\$&')+'%':'',g?.name??'',pageSize+1,(page-1)*pageSize]);
   return {...pageResult(rows.map(r=>({id:setId({...r,set_name:r.name}),sourceSetId:r.set_id,name:r.name,code:r.set_code,gameSlug:ctx.games.find(g=>g.name.toLowerCase()===r.game.toLowerCase())?.slug,language:null,catalogedCount:ctx.counts?.bySet[r.set_id]??null,sourceReportedCount:r.total_cards,complete:false})),page,pageSize),total:rows.length?Number(rows[0].matched_total):page===1?0:null,totalKind:'exact-query',hasPrevious:page>1};
  }
- const store={context,getGames,listCards,getCard,trend,listSets,pageData,directoryChunk,priceChunk,hydrateRanking,async getSet(id,params,ctx){const set=await resolveSet(id);if(!set)return null;const allowed=ctx.games.find(g=>g.name.toLowerCase()===set.game.toLowerCase());if(!allowed)return null;return {id,name:set.name,code:set.set_code,gameSlug:allowed.slug,catalogedCount:null,complete:false,...await listCards(new URLSearchParams({...Object.fromEntries(params),set:id}),ctx)};}};
+ const store={context,getGames,listCards,getCard,trend,tracker,listSets,pageData,directoryChunk,priceChunk,hydrateRanking,async getSet(id,params,ctx){const set=await resolveSet(id);if(!set)return null;const allowed=ctx.games.find(g=>g.name.toLowerCase()===set.game.toLowerCase());if(!allowed)return null;return {id,name:set.name,code:set.set_code,gameSlug:allowed.slug,catalogedCount:null,complete:false,...await listCards(new URLSearchParams({...Object.fromEntries(params),set:id}),ctx)};}};
 
  async function directoryChunk(after){return query(`SELECT product_id,game_id::text AS game_id,set_id,product_type_name,has_image FROM cards_all WHERE product_id>$1 ORDER BY product_id LIMIT 5000`,[after]);}
  async function priceChunk(publication,after,ctx){

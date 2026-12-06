@@ -5,6 +5,16 @@ import { hasPriceCheckerQuery } from './price-checker-template.mjs';
 export const isCatalogPage = path => ['/', '/cards', '/games', '/sets', '/prices', '/saved'].includes(path) || /^\/(cards|games|sets)\/[^/]+$/.test(path);
 function homeWithoutCatalog(url,busy=false){const renderer=createRenderer({catalog:{mode:'published-read-only',catalogVersion:'unavailable',capturedAt:null},cards:[],sets:[],games:[],getCard:()=>null});const result=renderer.resolvePage(url);const message=busy?'The card catalog is temporarily busy. Please try again shortly.':'The card catalog is temporarily unavailable.';result.html=result.html.replace('<section id="homeView">',`<section id="homeView"><p class="notice" role="status">${message} Product information and existing guides remain available.</p>`);return result;}
 export async function resolveServicePage(url, binding) {
+ if(url.pathname==='/pokemon-card-price-tracker'){
+  const params=new URLSearchParams(url.searchParams);params.set('days','365');
+  try{
+   const response=await binding.fetch(new Request('https://site-data.internal/site-api/v1/price-tracker?'+params,{signal:AbortSignal.timeout(6500)}));
+   const payload=response.ok?await readBoundedJson(response):null;
+   if(payload?.success!==true||payload.meta?.datasetMode!=='published-read-only'||!payload.data)return {...createRenderer({liveSite:true,trackerData:{status:'unavailable'}}).resolvePage(url),dataAvailable:false};
+   const data=payload.data,renderer=createRenderer({liveSite:true,trackerData:data,catalog:{mode:'published-read-only',catalogVersion:payload.meta.catalogVersion,capturedAt:data.windowEnd??null}});
+   return {...renderer.resolvePage(url),dataAvailable:data.status==='available'};
+  }catch{return {...createRenderer({liveSite:true,trackerData:{status:'unavailable'}}).resolvePage(url),dataAvailable:false};}
+ }
  if(url.pathname==='/card-price-checker'){
   if(!hasPriceCheckerQuery(url))return createRenderer({liveSite:true,games:[],sets:[],cards:[]}).resolvePage(url);
   const failed=(priceCheckerError,status=503,retryAfter=null)=>({...createRenderer({liveSite:true,games:[],sets:[],cards:[],priceCheckerError}).resolvePage(url),status,dataAvailable:false,retryAfter});

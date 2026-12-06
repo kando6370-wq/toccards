@@ -37,8 +37,8 @@
   },
   "/card-identifier": {
     "intent": "通用TCG照片识别与按游戏查卡，集中卡种核对指南",
-    "title": "Trading Card Scanner & Identifier: Find Your Card Online | CardScanFox",
-    "description": "Identify a trading card from a photo or text in your browser. Compare full numbers, artwork, language and finish, with game-specific guides and available dated prices.",
+    "title": "Card Identifier: Find and Confirm Trading Cards Online | CardScanFox",
+    "description": "Use a card identifier in your browser to compare a photo or text result with the exact set, number, language and finish before checking a dated price.",
     "question": "Which published trading-card printing matches my photo or card number?"
   },
   "/card-price-checker": {

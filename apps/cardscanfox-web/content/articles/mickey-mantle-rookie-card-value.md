@@ -1,4 +1,4 @@
-Mickey Mantle card value depends on the year, set, card number, authenticity, condition, and grade. The phrase “Mickey Mantle rookie card” is also used for two different cards, so identification comes before pricing.
+Mickey Mantle rookie card value depends on the year, set, card number, authenticity, condition, and grade. The phrase “Mickey Mantle rookie card” is also used for two different cards, so identification comes before pricing.
 
 ## Comparing December auction results
 
@@ -26,6 +26,17 @@ The main value factors are:
 - **Condition.** Creases, paper loss, stains, centering, surface wear, and rounded corners can move a card across several value bands.
 - **Grade.** Compare the same grading company and grade whenever possible.
 - **Eye appeal.** Two cards with the same numeric grade can attract different offers because centering and surface presentation are not identical.
+
+## Year, grade, and price tiers
+
+Use these tiers as a way to organize comparable sales. They are not live quotes or a promise for every copy.
+
+| Year and card | Lower grade or damaged copy | Mid-grade copy | High grade or exceptional copy |
+| --- | --- | --- | --- |
+| 1951 Bowman #253 | Compare authenticated Good or lower-grade results and check for trimming, paper loss, creases, and stains. | Compare the same grading company and grade, such as a PSA 5 or PSA 6 result, when a dated sale is available. | High-grade examples are scarce. Use an exact grade and dated sale rather than applying a multiplier to the PSA Good 2 example above. |
+| 1952 Topps #311 | Authenticity, alteration, centering, and surface damage can move a copy into a very different price band. | Compare the same grade and qualifier, and keep the population report beside the sale history. | PSA 9 and PSA 10 references can be far apart because top-grade supply is limited. Verify the grade, qualifier, and sale date before using a result. |
+
+For any tier, inspect centering on both sides, corner wear, edge chipping, surface scratches, creases, and paper loss. A reprint, proxy, trimmed card, recolored card, or altered stock should stay out of the same comparison set as an original. Read the holder label and certification details for a graded card, and compare the reverse design, stock, print quality, and dimensions when a card is raw. If evidence is missing, keep the price comparison unresolved instead of filling the gap with another year or grade.
 
 ## How to identify the card before pricing it
 
