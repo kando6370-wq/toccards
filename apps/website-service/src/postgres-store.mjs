@@ -117,15 +117,17 @@ export function createPostgresStore(query) {
   const pokemon=ctx.games.find(game=>game.slug==='pokemon');
   let rankings={gainers:[],losers:[],highest:[]};
   if(pokemon){
-   const rows=await query(`${published} SELECT DISTINCT ON (c.product_id) ${catalogColumns},${priceColumns},COALESCE(snap.change_30d_percent,snap.change_7d_percent)::text AS tracker_change_percent,CASE WHEN snap.change_30d_percent IS NULL THEN '7d' ELSE '30d' END AS tracker_change_window ${priceFrom} JOIN cards_all c ON c.product_id=s.card_ref WHERE ${activePrice} AND c.game_id=$1 AND c.product_type_name='Cards' AND c.has_image=2 AND upper(btrim(s.grader_code))='RAW' AND (s.condition_code='NM' OR s.condition_code IS NULL) AND snap.amount_micros>0 AND btrim(coalesce(c.name,''))<>'' AND btrim(coalesce(c.number,''))<>'' ORDER BY c.product_id,${preferred}`,[Number(pokemon.id)]);
-   const use30d=rows.some(row=>row.change_30d_percent!==null&&row.change_30d_percent!==undefined);
-   const toItem=row=>({...cardRecord(row,ctx.games),trackerChangePercent:(use30d?row.change_30d_percent:row.change_7d_percent)===null?null:Number(use30d?row.change_30d_percent:row.change_7d_percent),trackerChangeWindow:use30d?'30d':'7d'});
-   const items=rows.map(toItem).filter(row=>Number.isFinite(row.trackerChangePercent));
-   const byChange=(a,b)=>a.trackerChangePercent-b.trackerChangePercent;
+   const rankingRows=async (filter,order,limit) => query(`${published} SELECT ${catalogColumns},ranked.* FROM cards_all c JOIN LATERAL (SELECT ${priceColumns},COALESCE(snap.change_30d_percent,snap.change_7d_percent)::text AS tracker_change_percent,CASE WHEN snap.change_30d_percent IS NULL AND snap.change_7d_percent IS NOT NULL THEN '7d' WHEN snap.change_30d_percent IS NOT NULL THEN '30d' ELSE NULL END AS tracker_change_window ${priceFrom} WHERE ${activePrice} AND s.card_ref=c.product_id AND upper(btrim(s.grader_code))='RAW' AND (s.condition_code='NM' OR s.condition_code IS NULL) AND snap.amount_micros>0 ORDER BY ${preferred} LIMIT 1) ranked ON true WHERE c.game_id=$1 AND c.product_type_name='Cards' AND c.has_image=2 AND btrim(coalesce(c.name,''))<>'' AND btrim(coalesce(c.number,''))<>'' ${filter ? `AND ${filter.replaceAll('tracker_change_percent','ranked.tracker_change_percent').replaceAll('price_usd','ranked.amount_micros')}` : ''} ORDER BY ${order.replaceAll('tracker_change_percent','ranked.tracker_change_percent').replaceAll('price_usd','ranked.amount_micros::numeric')} LIMIT ${limit}`,[Number(pokemon.id)]);
+   const toItem=row=>({...cardRecord(row,ctx.games),trackerChangePercent:row.tracker_change_percent===null||row.tracker_change_percent===undefined?null:Number(row.tracker_change_percent),trackerChangeWindow:row.tracker_change_window??null});
+   const [gainerRows,loserRows,highestRows]=await Promise.all([
+    rankingRows("NULLIF(tracker_change_percent,'')::numeric > 0","NULLIF(tracker_change_percent,'')::numeric DESC",10),
+    rankingRows("NULLIF(tracker_change_percent,'')::numeric < 0","NULLIF(tracker_change_percent,'')::numeric ASC",10),
+    rankingRows("price_usd IS NOT NULL","price_usd DESC",20)
+   ]);
    rankings={
-    gainers:[...items].sort((a,b)=>b.trackerChangePercent-a.trackerChangePercent).slice(0,10),
-    losers:[...items].sort(byChange).slice(0,10),
-    highest:[...rows].map(toItem).filter(row=>Number.isFinite(row.price_usd)).sort((a,b)=>b.price_usd-a.price_usd).slice(0,20)
+    gainers:gainerRows.map(toItem),
+    losers:loserRows.map(toItem),
+    highest:highestRows.map(toItem)
    };
   }
   return {status:'available',card,raw:raw?{...raw,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end,rankings};

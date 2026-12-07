@@ -25,6 +25,37 @@ test('published price ranges compare numeric micros and keep a real zero distinc
  const above=await store.listCards(new URLSearchParams({price:'over100'}),ctx);assert.deepEqual(above.items.map(c=>c.card_ref),['001']);assert.equal(above.items[0].price_usd,123.45);
 });
 
+test('tracker rankings use bounded SQL, strict directions, and per-row change windows',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec(`INSERT INTO cards_all VALUES
+   ('004',1,'Pokemon','A','Test Set','TEST','004/010','Falling Card',NULL,'Cards','2026-11-06'),
+   ('005',1,'Pokemon','A','Test Set','TEST','005/010','Rising Card',NULL,'Cards','2026-11-06'),
+   ('006',1,'Pokemon','A','Test Set','TEST','006/010','Weekly Fall',NULL,'Cards','2026-11-06'),
+   ('007',1,'Pokemon','A','Test Set','TEST','007/010','No Change Baseline',NULL,'Cards','2026-11-06');
+   INSERT INTO price_series VALUES
+    (400,1,'falling','market','004','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+    (500,1,'rising','market','005','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+    (600,1,'weekly-fall','market','006','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+    (700,1,'no-baseline','market','007','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true);
+   INSERT INTO price_current_snapshot(batch_id,series_id,observed_on,amount_micros,change_7d_percent,change_30d_percent)
+    VALUES(10,400,'2026-11-06',5000000,-5,-5),(10,500,'2026-11-06',6000000,7,10),(10,600,'2026-11-06',7000000,-2,NULL),(10,700,'2026-11-06',8000000,NULL,NULL);`);
+  queries.length=0;
+  const result=await store.tracker(new URLSearchParams({card_ref:'001'}),ctx);
+  assert.ok(result.rankings.gainers.every(card=>card.trackerChangePercent>0));
+  assert.ok(result.rankings.losers.every(card=>card.trackerChangePercent<0));
+  assert.deepEqual(result.rankings.gainers.map(card=>card.publicCardId),['005','001']);
+  assert.deepEqual(result.rankings.losers.map(card=>card.publicCardId),['004','006']);
+  assert.equal(result.rankings.highest.length,5);
+  assert.equal(result.rankings.gainers.find(card=>card.publicCardId==='005').trackerChangeWindow,'30d');
+  assert.equal(result.rankings.losers.find(card=>card.publicCardId==='006').trackerChangeWindow,'7d');
+  assert.equal(result.rankings.highest.find(card=>card.publicCardId==='007').trackerChangePercent,null);
+  const rankingQueries=queries.filter(sql=>sql.includes('tracker_change_percent'));
+  assert.equal(rankingQueries.length,3);
+  assert.ok(rankingQueries.every(sql=>/LIMIT\s+(10|20)\b/i.test(sql)),rankingQueries.join('\n'));
+ } finally { await db.exec('ROLLBACK'); }
+});
+
 test('single-card prices use the existing active-card partial index at catalog scale',async()=>{
  await db.exec('BEGIN');
  try{
