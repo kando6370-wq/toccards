@@ -102,7 +102,8 @@ export function createPostgresStore(query) {
   const days=number(params.get('days'),365,365);
   let card=cardRef?await getCard(cardRef,new URLSearchParams(),ctx):null;
   if(!card&&queryText){const result=await listCards(new URLSearchParams({q:queryText,pageSize:'1'}),ctx);card=result.items[0]??null;}
-  if(!card)return {status:'empty',card:null,raw:null,psa10:null};
+  if(!card&&!queryText&&!cardRef){const result=await listCards(new URLSearchParams({game:'pokemon',price:'available',pageSize:'1'}),ctx);card=result.items[0]??null;}
+  if(!card)return {status:'empty',card:null,raw:null,psa10:null,rankings:{gainers:[],losers:[],highest:[]}};
   const rows=await query(`${published} SELECT ${priceColumns} ${priceFrom} WHERE ${activePrice} AND s.card_ref=$1 ORDER BY ${preferred} LIMIT 201`,[card.publicCardId]);
   const contexts=rows.map(priceContext).filter(Boolean);
   const raw=contexts.find(row=>String(row.grader).toUpperCase()==='RAW')??null;
@@ -113,7 +114,21 @@ export function createPostgresStore(query) {
   const history=ids.length?await query(`SELECT h.series_id::text AS series_id,h.points FROM price_history_month h JOIN price_series s ON s.series_id=h.series_id JOIN price_ingest_batch hb ON hb.batch_id=h.last_batch_id AND hb.source_id=s.source_id AND hb.status IN ('published','superseded') WHERE h.series_id IN (${ids.map((_,i)=>'$'+(i+1)).join(',')}) AND h.month_start BETWEEN date_trunc('month',$${ids.length+1}::date)::date AND date_trunc('month',$${ids.length+2}::date)::date AND EXISTS(SELECT 1 FROM current_price_pointer p JOIN price_ingest_batch b ON b.batch_id=p.batch_id AND b.scope_code=p.scope_code AND b.source_id=s.source_id AND b.status='published' WHERE p.scope_code=hb.scope_code AND p.scope_code LIKE 'current:%') ORDER BY h.month_start`,[...ids,start,end]):[];
   const bySeries=new Map();for(const row of history){const list=typeof row.points==='string'?JSON.parse(row.points):row.points;const points=bySeries.get(row.series_id)??new Map();for(const point of list??[]){const date=point.d??point.date;const price=point.a!==undefined?usd(point.a):point.price;if(/^\d{4}-\d{2}-\d{2}$/.test(date??'')&&Number.isFinite(Number(price))&&date>=start&&date<=end)points.set(date,{date,price:Number(price)});}bySeries.set(row.series_id,points);}
   const seriesFor=ref=>{if(!ref)return [];const points=bySeries.get(String(ref.seriesId))??new Map();if(ref.priceAsOf&&ref.amount!==null)points.set(ref.priceAsOf,{date:ref.priceAsOf,price:ref.amount});return [...points.values()].sort((a,b)=>a.date.localeCompare(b.date));};
-  return {status:'available',card,raw:raw?{...raw,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end};
+  const pokemon=ctx.games.find(game=>game.slug==='pokemon');
+  let rankings={gainers:[],losers:[],highest:[]};
+  if(pokemon){
+   const rows=await query(`${published} SELECT DISTINCT ON (c.product_id) ${catalogColumns},${priceColumns},COALESCE(snap.change_30d_percent,snap.change_7d_percent)::text AS tracker_change_percent,CASE WHEN snap.change_30d_percent IS NULL THEN '7d' ELSE '30d' END AS tracker_change_window ${priceFrom} JOIN cards_all c ON c.product_id=s.card_ref WHERE ${activePrice} AND c.game_id=$1 AND c.product_type_name='Cards' AND c.has_image=2 AND upper(btrim(s.grader_code))='RAW' AND (s.condition_code='NM' OR s.condition_code IS NULL) AND snap.amount_micros>0 AND btrim(coalesce(c.name,''))<>'' AND btrim(coalesce(c.number,''))<>'' ORDER BY c.product_id,${preferred}`,[Number(pokemon.id)]);
+   const use30d=rows.some(row=>row.change_30d_percent!==null&&row.change_30d_percent!==undefined);
+   const toItem=row=>({...cardRecord(row,ctx.games),trackerChangePercent:(use30d?row.change_30d_percent:row.change_7d_percent)===null?null:Number(use30d?row.change_30d_percent:row.change_7d_percent),trackerChangeWindow:use30d?'30d':'7d'});
+   const items=rows.map(toItem).filter(row=>Number.isFinite(row.trackerChangePercent));
+   const byChange=(a,b)=>a.trackerChangePercent-b.trackerChangePercent;
+   rankings={
+    gainers:[...items].sort((a,b)=>b.trackerChangePercent-a.trackerChangePercent).slice(0,10),
+    losers:[...items].sort(byChange).slice(0,10),
+    highest:[...rows].map(toItem).filter(row=>Number.isFinite(row.price_usd)).sort((a,b)=>b.price_usd-a.price_usd).slice(0,20)
+   };
+  }
+  return {status:'available',card,raw:raw?{...raw,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end,rankings};
  }
  async function listSets(params,ctx) {
   const page=number(params.get('page'),1,500),pageSize=number(params.get('pageSize'),24,48),q=text(params.get('q')),game=text(params.get('game'));
