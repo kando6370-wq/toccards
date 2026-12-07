@@ -76,7 +76,9 @@ Android 的 Firebase 收入使用 Play 与 Analytics 的自动集成。Flutter �
 
 kd201 的 `dev@42a66197` 直接用订单 `owner_id` 匹配安装 `uid`。在同一只读事务内对照 dev beta 的 14 笔游客测试订单，旧查询全部返回空，去掉 `guest:` 前缀只能匹配 12 笔，另外 2 笔的安装已关联其他 UID。按原游客的安装标识读取后，14 笔均取到首次时间，逐单核对只有安装时间这一列变化。
 
-Windows 本地使用 Node 22.23.4 和 pnpm 11.28.10。修复前 `billing-order-report.postgres.test.ts` 有 3 项失败，修复后 6 项全部通过。Workers 账务、订阅和账号相关回归共 137 项通过，Admin 全量 104 项通过，两者的 `type-check` 均通过。代码复核确认游客查询按 Android 平台和安装主键匹配，注册账号继续取同 UID 最早的 Android 安装时间。该修复已在本地验证，dev 页面验收待服务端部署后进行。
+Windows 本地使用 Node 22.23.4 和 pnpm 11.28.10。修复前 `billing-order-report.postgres.test.ts` 有 3 项失败，修复后 6 项全部通过。Workers 账务、订阅和账号相关回归共 137 项通过，Admin 全量 104 项通过，两者的 `type-check` 均通过。代码复核确认游客查询按 Android 平台和安装主键匹配，注册账号继续取同 UID 最早的 Android 安装时间。
+
+13:45（北京时间），kd201 已部署 `dev@20298965`。API 和数据库健康，迁移记录仍为 24 项。登录 dev 后台，在「数据统计 → 订单统计」筛选 Android 测试订单，14 笔均显示安装时间（UTC+0）。截图中前两笔为 `2026-12-04 06:07:07`，后两笔为 `2026-12-04 01:27:08`，与数据库记录逐笔一致。
 
 ## Android 后台展示配置
 
