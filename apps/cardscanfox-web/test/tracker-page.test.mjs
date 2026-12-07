@@ -55,8 +55,24 @@ test('available and ok tracker responses are indexable and preserve truthful cha
   assert.match(html,/12\.5% 30d/);
   assert.match(html,/2\.3% 7d/);
   assert.match(html,/-3\.0% 7d/);
-  assert.match(html,/Last 30-day change[\s\S]*?Unavailable/);
+  assert.match(html,/<h2>Last 30-day change<\/h2><p>—<\/p>/);
   assert.doesNotMatch(html,/0\.0%/);
+});
+
+test('highest-priced row and selected card distinguish missing changes from zero', () => {
+  for (const change of [null, undefined, NaN, Infinity, -Infinity, 0]) {
+    const highest = {...card, trackerChangePercent: change, price_change_7d_percent: null, price_change_30d_percent: change};
+    const trackerData = {status: 'available', card: highest, rankings: {highest: [highest]}};
+    const html = createRenderer({liveSite: true, trackerData}).resolvePage(url()).html;
+    if (change === 0) {
+      assert.match(html, /<td>0\.0% published change<\/td>/);
+      assert.match(html, /Last 30-day change<\/h2><p>0\.0%<\/p>/);
+    } else {
+      assert.match(html, /<td>—<\/td><\/tr>/);
+      assert.match(html, /Last 30-day change<\/h2><p>—<\/p>/);
+      assert.doesNotMatch(html, /0\.0%/);
+    }
+  }
 });
 
 test('empty and unavailable tracker responses stay noindex and do not leak review values', async () => {
