@@ -4,6 +4,9 @@ export const snapshotSchema=1;
 export const refreshJobKey='website:refresh-job:v3';
 const retryKey='website:snapshot-retry:v2';
 const intervalMs=60*60*1000;
+const minimumBoardAmountMicros=1000000;
+const maximumBoardChangePercent=500;
+const maximumBoardGapDays=30;
 export async function readWebsiteSnapshot(cache){
  if(!cache)return null;
  const value=await cache.get(snapshotKey,{type:'json',cacheTtl:60});
@@ -39,9 +42,14 @@ const popularPokemon=/charizard|umbreon|pikachu|mew|rayquaza/i;
 function trackerChange(row){
  if(row.tracker_change_percent===undefined&&row.has_board_history===undefined)return finitePercent(row.change_30d_percent)??finitePercent(row.change_7d_percent);
  const amount=Number(row.amount_micros);
- const baseline=Number(row.tracker_baseline_kind==='30d'?row.baseline_30d_amount_micros:row.baseline_7d_amount_micros);
+ const baselineKind=row.tracker_baseline_kind;
+ if(baselineKind!=='30d'&&baselineKind!=='7d')return null;
+ const baseline=Number(baselineKind==='30d'?row.baseline_30d_amount_micros:row.baseline_7d_amount_micros);
+ const baselineOn=baselineKind==='30d'?row.baseline_30d_on:row.baseline_7d_on;
+ const span=row.observed_on&&baselineOn?changeWindow(row.observed_on,baselineOn):row.tracker_change_window;
+ const spanDays=span?Number.parseInt(span,10):null;
  const change=finitePercent(row.tracker_change_percent);
- if(!Number.isSafeInteger(amount)||amount<1000000||!Number.isSafeInteger(baseline)||baseline<1000000||change===null||row.has_board_history!==true)return null;
+ if(!Number.isSafeInteger(amount)||amount<minimumBoardAmountMicros||!Number.isSafeInteger(baseline)||baseline<minimumBoardAmountMicros||!Number.isSafeInteger(spanDays)||spanDays<1||spanDays>maximumBoardGapDays||change===null||Math.abs(change)>maximumBoardChangePercent||row.has_board_history!==true)return null;
  return change;
 }
 function defaultScore(row){
