@@ -5,7 +5,7 @@ function cache(){const map=new Map();return {map,get:async key=>map.has(key)?JSO
 const now=Date.parse('2026-11-07T12:00:00Z');
 const board=kind=>({kind,items:[{publicCardId:'100',rank:1}],eligibleCount:1});
 const metadata={catalogVersion:'published-test',anchorDate:'2026-11-07',games:[{id:'1',slug:'pokemon',name:'Pokemon'}],publications:[{batch_id:'10',source_id:'1'}]};
-const sampleStore={context:async()=>metadata,directoryChunk:async after=>['100','101','102'].filter(id=>id>after).map(product_id=>({product_id,game_id:'1',set_id:'A',product_type_name:'Cards',has_image:2})),priceChunk:async()=>({cursor:'1',scanned:1,items:[{card_ref:'100',series_id:'1',amount_micros:'1000000',observed_on:'2026-11-07',baseline_7d_on:'2026-10-31',baseline_7d_amount_micros:'500000',change_7d_percent:'100'}]}),hydrateRanking:async rows=>rows.map((r,i)=>({publicCardId:r.card_ref,rank:i+1}))};
+const sampleStore={trackerChunk:async()=>[],tracker:async()=>({status:'empty',card:null}),context:async()=>metadata,directoryChunk:async after=>['100','101','102'].filter(id=>id>after).map(product_id=>({product_id,game_id:'1',set_id:'A',product_type_name:'Cards',has_image:2})),priceChunk:async()=>({cursor:'1',scanned:1,items:[{card_ref:'100',series_id:'1',amount_micros:'1000000',observed_on:'2026-11-07',baseline_7d_on:'2026-10-31',baseline_7d_amount_micros:'500000',change_7d_percent:'100'}]}),hydrateRanking:async rows=>rows.map((r,i)=>({publicCardId:r.card_ref,rank:i+1}))};
 test('only a complete periodic refresh replaces the previous public rankings and counts',async()=>{
  const kv=cache();let budget;
  const read=async(_url,operation,options)=>{budget=options;return operation(sampleStore)};
@@ -35,4 +35,25 @@ test('streaming Top 100 keeps the strongest series per card even when its series
  assert.deepEqual(high.rows.slice(0,3).map(c=>c.card_ref),['150','151','001']);assert.equal(high.rows.at(-1).card_ref,'204');assert.equal(high.rows.length,100);assert.equal(new Set(high.rows.map(c=>c.card_ref)).size,100);
  gains.add({card_ref:'300',series_id:'1300',amount:1,gain:10000,observed_on:'2026-11-07'});gains.add({card_ref:'050',series_id:'1050',amount:1,gain:9999,observed_on:'2026-11-07'});
  assert.deepEqual(gains.rows.slice(0,2).map(c=>c.card_ref),['300','050']);assert.equal(gains.rows.at(-1).card_ref,'099');assert.equal(gains.rows.length,100);
+});
+
+test('tracker resumes by card ID and keeps the exact 10/10/20 across a batch boundary',async()=>{
+ const kv=cache();
+ const rows=Array.from({length:125},(_,i)=>({
+  card_ref:String(i+1).padStart(3,'0'),series_id:String(i+1),
+  observed_on:'2026-11-07',amount_micros:String(i+1),change_7d_percent:i%2?i:-i,
+  change_30d_percent:null,default_series_id:i+1,has_history:i===121
+ }));
+ const cursors=[];
+ const store={...sampleStore,trackerChunk:async(_,after)=>{
+  cursors.push(after);
+  return rows.filter(row=>row.card_ref>after).slice(0,100);
+ },hydrateRanking:async leaders=>leaders.map(row=>({publicCardId:row.card_ref,reference:{change30dPercent:null},price_change_7d_percent:row.gain}))};
+ await refreshWebsiteSnapshot(kv,async(_,run)=>run(store),'fixture',now);
+ const {rankings,defaultCardId}=(await readWebsiteSnapshot(kv)).tracker;
+ assert.deepEqual(cursors,['','100']);
+ assert.equal(defaultCardId,'122');
+ assert.deepEqual(rankings.gainers.map(c=>c.trackerChangePercent),Array.from({length:10},(_,i)=>123-i*2));
+ assert.deepEqual(rankings.losers.map(c=>c.trackerChangePercent),Array.from({length:10},(_,i)=>-124+i*2));
+ assert.deepEqual(rankings.highest.map(c=>c.publicCardId),Array.from({length:20},(_,i)=>String(125-i)));
 });
