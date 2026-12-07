@@ -116,6 +116,8 @@ class ScanQuotaController extends Notifier<ScanQuotaState> {
   }
 
   Future<bool> refresh() async {
+    // Keep the initiating account's Ref across awaits; the notifier survives an account switch.
+    final ref = this.ref;
     final session = ref.read(authControllerProvider).session;
     if (session == null) return false;
     final quotaRevision = _quotaRevision;

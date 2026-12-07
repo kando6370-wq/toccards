@@ -97,7 +97,7 @@ export async function productAdmission(env: Env, products: Array<{ product_id: s
 // their READ COMMITTED snapshots. No external Apple request runs inside this batch.
 export async function writeMutation(
   env: Env, scope: string, adminId: string, requestId: string, hash: string,
-  command: MutationCommand, preflightFailure: Outcome | null,
+  command: MutationCommand, preflightFailure: Outcome | null, googlePlay = false,
 ): Promise<Outcome> {
   const db = env.DB;
   const runId = crypto.randomUUID();
@@ -141,7 +141,15 @@ export async function writeMutation(
     }
   }
 
-  if (command.config && command.kind !== "create") {
+  if (googlePlay && command.config && command.kind !== "create") {
+    const required = referencedProducts(command.config, false).map(p => p.product_id);
+    const enabled = command.kind === "activate" ? "true" : "EXISTS(SELECT 1 FROM subscription_display_active WHERE scope=? AND config_id=?)";
+    failWhen(`${enabled} AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(?::text::jsonb) AS required(id)
+      WHERE NOT EXISTS (SELECT 1 FROM google_play_product p WHERE p.scope=? AND
+        concat(p.product_id, '/', p.base_plan_id, '/', p.offer_id)=required.id))`,
+      [...(command.kind === "save" ? [scope, command.id] : []), JSON.stringify(required), scope],
+      errorOutcome("PRODUCT_NOT_ADMITTED", "Every effective Google Play plan needs approval for this app.", 422));
+  } else if (command.config && command.kind !== "create") {
     const allowlist = configuredIds(env.APPLE_IAP_PRODUCT_IDS);
     const approved = configuredIds(env.SUBSCRIPTION_DISPLAY_PRODUCT_IDS);
     const required = referencedProducts(command.config, false).map((p) => ({ ...p,

@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { planFromDisplayId } from "../google-play/catalog";
 import {
   configuredIds, isRecord, SubscriptionConfigError,
   type DisplayConfig, type FieldIssue, type ProductType,
@@ -148,15 +149,27 @@ export function createAppleCatalogLoader(dependencies: { fetch?: typeof fetch; n
   };
 }
 
-export function validateCatalogReferences(config: DisplayConfig, catalog: ProductCatalog): FieldIssue[] {
+function matchesTrial(source: CatalogProduct | undefined, target: CatalogProduct | undefined, catalog: ProductCatalog, googlePlay: boolean): boolean {
+  if (!source || !target || source.product_type !== "subscription" || source.has_free_trial ||
+      target.product_type !== "subscription" || !target.has_free_trial) return false;
+  if (googlePlay) {
+    const base = planFromDisplayId(source.product_id), offer = planFromDisplayId(target.product_id);
+    return source.state === "ACTIVE" && target.state === "ACTIVE" && !!base?.base_plan_id && !base.offer_id &&
+      !!offer?.offer_id && offer.product_id === base.product_id && offer.base_plan_id === base.base_plan_id;
+  }
+  return !!source.period && source.period === target.period && !!source.group_level && source.group_level === target.group_level &&
+    source.subscription_group_id === catalog.subscription_group_id && target.subscription_group_id === source.subscription_group_id;
+}
+
+export function validateCatalogReferences(config: DisplayConfig, catalog: ProductCatalog, googlePlay = false): FieldIssue[] {
   const products = new Map(catalog.products.map((product) => [product.product_id, product]));
   const issues: FieldIssue[] = [];
   for (const [index, sku] of config.skus.entries()) {
     const path = "skus." + index;
     const source = products.get(sku.product_id);
     if (!source || source.product_type !== sku.product_type ||
-        (source.product_type === "subscription" && source.subscription_group_id !== catalog.subscription_group_id)) {
-      issues.push({ path: path + ".product_id", message: "Product is not in the configured Apple scope or type." });
+        (source.product_type === "subscription" && !googlePlay && source.subscription_group_id !== catalog.subscription_group_id)) {
+      issues.push({ path: path + ".product_id", message: googlePlay ? "Plan is not in the current Play catalog." : "Product is not in the configured Apple scope or type." });
     }
     if (sku.price_mode === "weekly" && (!source?.period || !WEEKLY_PERIODS.has(source.period))) {
       issues.push({ path: path + ".price_mode", message: "Weekly reference price is not defined for this period." });
@@ -166,11 +179,10 @@ export function validateCatalogReferences(config: DisplayConfig, catalog: Produc
       if ((sku.trial.price_mode ?? sku.price_mode) === "weekly" && (!target?.period || !WEEKLY_PERIODS.has(target.period))) {
         issues.push({ path: path + ".trial.price_mode", message: "Weekly reference price is not defined for this period." });
       }
-      if (!source || !target || source.product_type !== "subscription" || source.has_free_trial ||
-          target.product_type !== "subscription" || !target.has_free_trial ||
-          !source.period || source.period !== target.period || !source.group_level || source.group_level !== target.group_level ||
-          source.subscription_group_id !== catalog.subscription_group_id || target.subscription_group_id !== source.subscription_group_id) {
-        issues.push({ path: path + ".trial.product_id", message: "Trial requires a non-trial source and free-trial target in the same group, period and level." });
+      if (!matchesTrial(source, target, catalog, googlePlay)) {
+        issues.push({ path: path + ".trial.product_id", message: googlePlay
+          ? "Trial requires a free-trial offer on the selected Play base plan."
+          : "Trial requires a non-trial source and free-trial target in the same group, period and level." });
       }
     }
   }

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/ui/kando_style.dart';
+import '../../shared/platform/app_commercial_policy.dart';
 import '../auth/auth_controller.dart';
+import 'google_play_controller.dart';
 import 'subscription_controller.dart';
 import 'subscription_entitlement_cache.dart';
 import 'subscription_page.dart';
@@ -47,7 +49,9 @@ class _StartupSubscriptionGateState
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(authControllerProvider).hasError) {
+    if (ref.watch(authControllerProvider).hasError ||
+        (ref.watch(appCommercialPolicyProvider).isAndroid &&
+            ref.watch(playPolicyProvider).current?.legacyFree == true)) {
       return widget.home;
     }
     return switch (_resolvedState) {

@@ -14,6 +14,9 @@ import '../app_upgrade/app_upgrade_repository.dart';
 import '../subscription/subscription_controller.dart';
 import '../subscription/subscription_entitlement_cache.dart';
 import '../subscription/premium_top_entry.dart';
+import '../subscription/subscription_navigation.dart';
+import '../subscription/subscription_display_config.dart';
+import '../subscription/google_play_controller.dart';
 import '../../shared/analytics/analytics_events.dart';
 import '../../shared/analytics/app_analytics.dart';
 import '../../shared/ui/subscription_restore_result.dart';
@@ -37,12 +40,8 @@ class ProfilePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authControllerProvider);
     final subscription = ref.watch(subscriptionControllerProvider);
-    final usesSubscription = ref.watch(
-      appCommercialPolicyProvider.select(
-        (value) => value.usesAppleSubscription,
-      ),
-    );
-    final isRestoring = usesSubscription && subscription.isRestoring;
+    final isAndroid = ref.watch(appCommercialPolicyProvider).isAndroid;
+    final isRestoring = subscription.isRestoring;
 
     return PopScope(
       canPop: !isRestoring,
@@ -89,6 +88,13 @@ class ProfilePage extends ConsumerWidget {
                                     .read(analyticsProvider)
                                     .track(AnalyticsEvent.refreshClick);
                                 ref.invalidate(profileVersionProvider);
+                                if (isAndroid) {
+                                  ref.invalidate(
+                                    playDisplayConfigProvider(
+                                      SubscriptionPageType.page,
+                                    ),
+                                  );
+                                }
                                 await ref
                                     .read(authControllerProvider.notifier)
                                     .retryStartup();
@@ -141,13 +147,13 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
       if (!mounted) return;
       final session = ref.read(authControllerProvider).session;
       if (session?.isUser != true) return;
-      if (!ref.read(appCommercialPolicyProvider).usesAppleSubscription) return;
 
       final premiumState = await ref
           .read(subscriptionControllerProvider.notifier)
           .refreshEntitlement(showFailure: false)
           .timeout(const Duration(seconds: 25));
       if (!mounted || premiumState != AppPremiumState.free) return;
+      if (!ref.read(subscriptionPageEntryVisibleProvider)) return;
       final currentSession = ref.read(authControllerProvider).session;
       if (currentSession?.isUser != true ||
           currentSession?.userId != session?.userId ||
@@ -172,11 +178,10 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
   Widget build(BuildContext context) {
     final session = widget.authState.session;
     final subscription = ref.watch(subscriptionControllerProvider);
-    final usesSubscription = ref.watch(
-      appCommercialPolicyProvider.select(
-        (value) => value.usesAppleSubscription,
-      ),
-    );
+    final isAndroid = ref.watch(appCommercialPolicyProvider).isAndroid;
+    final play = isAndroid ? ref.watch(playPolicyProvider).current : null;
+    final usesSubscription =
+        !isAndroid || play?.legacyFree != true || play?.premium == true;
     if (usesSubscription) {
       ref.listen(subscriptionControllerProvider, (previous, next) {
         if (next.resultEventCount != previous?.resultEventCount &&
@@ -194,6 +199,7 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
                 type: SubscriptionRestoreResultType.notFound,
               );
             case SubscriptionResultEvent.restoreFailed:
+              if (isAndroid && next.errorMessage == playTestSpaceRequiredMessage) break;
               showSubscriptionRestoreResult(
                 context,
                 type: SubscriptionRestoreResultType.failed,
@@ -206,7 +212,8 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
         }
         if (next.errorMessage != null &&
             next.errorMessage != previous?.errorMessage &&
-            context.mounted) {
+            context.mounted &&
+            (!isAndroid || ModalRoute.of(context)?.isCurrent == true)) {
           showKandoTopToast(
             context,
             message: next.errorMessage!,
@@ -242,7 +249,7 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
               132,
             ),
             children: [
-              if (usesSubscription &&
+              if (ref.watch(subscriptionPageEntryVisibleProvider) &&
                   subscription.premiumState == AppPremiumState.free) ...[
                 _UpgradeBanner(
                   onTap: () => context.push(

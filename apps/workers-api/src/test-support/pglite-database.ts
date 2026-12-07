@@ -1,4 +1,4 @@
-import { PGlite, type PGliteInterface, type Results } from "@electric-sql/pglite";
+import { PGlite, type ParserOptions, type PGliteInterface, type Results } from "@electric-sql/pglite";
 import type {
   Database,
   DatabaseMeta,
@@ -15,8 +15,10 @@ type QueryExecutor = Pick<PGliteInterface, "query">;
 export class PGliteDatabase implements Database {
   private constructor(private client: PGlite | null) {}
 
-  static async create(): Promise<PGliteDatabase> {
-    return new PGliteDatabase(await PGlite.create({ dataDir: "memory://" }));
+  static async create(parsers?: ParserOptions): Promise<PGliteDatabase> {
+    const client = await PGlite.create({ dataDir: "memory://" });
+    Object.assign(client.parsers, parsers);
+    return new PGliteDatabase(client);
   }
 
   prepare(query: string): DatabaseStatement {

@@ -19,11 +19,7 @@ import {
 } from "./exchange-rates";
 import { cardImageUrl, type CardImageVariant } from "../card-image-url";
 import { authenticateOwner } from "../owner-auth";
-import {
-  LOCAL_PREMIUM_STATE_HEADER,
-  resolvePremiumAccess,
-} from "../entitlements/premium-access";
-import { usesAndroidFreeLaunch } from "../entitlements/platform-commercial-access";
+import { platformAccess } from "../entitlements/platform-commercial-access";
 
 type DataSourceRoutesOptions = {
   createAdapter?: (env: Env) => DataSourceAdapter;
@@ -272,8 +268,7 @@ export function createDataSourceRoutes(
     if (days > 90) {
       const denied = await extendedPriceHistoryDenial(
         c.env,
-        c.req.header("Authorization"),
-        c.req.header(LOCAL_PREMIUM_STATE_HEADER),
+        c.req.raw.headers,
       );
       if (denied === "internal_error") return c.json(INTERNAL_ERROR_RESPONSE, 500);
       if (denied === "unauthorized") return c.json(UNAUTHORIZED_RESPONSE, 401);
@@ -320,8 +315,7 @@ export function createDataSourceRoutes(
     if (requests.some((request) => request.days > 90)) {
       const denied = await extendedPriceHistoryDenial(
         c.env,
-        c.req.header("Authorization"),
-        c.req.header(LOCAL_PREMIUM_STATE_HEADER),
+        c.req.raw.headers,
       );
       if (denied === "internal_error") return c.json(INTERNAL_ERROR_RESPONSE, 500);
       if (denied === "unauthorized") return c.json(UNAUTHORIZED_RESPONSE, 401);
@@ -432,20 +426,14 @@ async function loadPriceSeriesSequentially(
 
 async function extendedPriceHistoryDenial(
   env: Env,
-  authorization: string | undefined,
-  localPremiumState: string | undefined,
+  headers: Headers,
 ): Promise<
   "allowed" | "unauthorized" | "internal_error" | "sync_required" | "premium_required"
 > {
-  const auth = await authenticateOwner(env, authorization);
+  const auth = await authenticateOwner(env, headers.get("Authorization") ?? undefined);
   if (auth.status !== "ok") return auth.status;
-  if (usesAndroidFreeLaunch(auth.owner)) return "allowed";
-  const access = await resolvePremiumAccess(
-    env,
-    auth.owner.session_id,
-    localPremiumState,
-  );
-  if (access === "premium") return "allowed";
+  const { access, freeLaunch } = await platformAccess(env, auth.owner, headers);
+  if (freeLaunch || access === "premium") return "allowed";
   return access === "sync_required" ? "sync_required" : "premium_required";
 }
 

@@ -152,7 +152,9 @@ class _EmailAuthPagesState extends ConsumerState<EmailAuthPages> {
         errorText: _errorText,
         onSubmit: _login,
         secondaryLabel: 'Create account',
-        onSecondary: _sendRegisterCode,
+        onSecondary: Theme.of(context).platform == TargetPlatform.android
+            ? null
+            : _sendRegisterCode,
         onForgotPassword: () => _setPage(_EmailPage.forgotEmail),
         fullScreen: widget.fullScreen,
       ),
@@ -983,7 +985,7 @@ class _PasswordPage extends StatelessWidget {
   final String? errorText;
   final VoidCallback onSubmit;
   final String secondaryLabel;
-  final VoidCallback onSecondary;
+  final VoidCallback? onSecondary;
   final VoidCallback onForgotPassword;
   final bool fullScreen;
 
@@ -1041,22 +1043,24 @@ class _PasswordPage extends StatelessWidget {
           loading: loading,
           onPressed: onSubmit,
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const Text(
-              "Don't have an account?",
-              style: TextStyle(color: KandoColors.mutedText),
-            ),
-            _LinkButton(
-              label: secondaryLabel,
-              loading: loading,
-              onPressed: onSecondary,
-            ),
-          ],
-        ),
+        if (onSecondary case final createAccount?) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                "Don't have an account?",
+                style: TextStyle(color: KandoColors.mutedText),
+              ),
+              _LinkButton(
+                label: secondaryLabel,
+                loading: loading,
+                onPressed: createAccount,
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -1081,7 +1085,7 @@ class _FigmaPasswordContent extends StatelessWidget {
   final String? errorText;
   final VoidCallback onSubmit;
   final String secondaryLabel;
-  final VoidCallback onSecondary;
+  final VoidCallback? onSecondary;
   final VoidCallback onForgotPassword;
   final bool anchorActionsToBottom;
 
@@ -1147,27 +1151,29 @@ class _FigmaPasswordContent extends StatelessWidget {
         else
           const SizedBox(height: 32),
         _PrimaryButton(label: 'Sign in', loading: loading, onPressed: onSubmit),
-        const SizedBox(height: 12),
-        Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            const Text(
-              "Don't have an account?",
-              style: TextStyle(
-                color: Color(0xFF837D40),
-                fontSize: 16,
-                height: 24 / 16,
+        if (onSecondary case final createAccount?) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text(
+                "Don't have an account?",
+                style: TextStyle(
+                  color: Color(0xFF837D40),
+                  fontSize: 16,
+                  height: 24 / 16,
+                ),
               ),
-            ),
-            const SizedBox(width: 4),
-            _InlineLinkButton(
-              label: secondaryLabel,
-              loading: loading,
-              onPressed: onSecondary,
-            ),
-          ],
-        ),
+              const SizedBox(width: 4),
+              _InlineLinkButton(
+                label: secondaryLabel,
+                loading: loading,
+                onPressed: createAccount,
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }

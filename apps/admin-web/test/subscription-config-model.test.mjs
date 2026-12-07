@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { availableProducts, changePriceDisplayMode, changeProduct, changeTrialPriceDisplayMode, changeTrialProduct, editorFromRecord, moveSku, newEditor, priceDisplayMode, productMap, removeSku, toDisplayConfig, unlinkTrial, validateEditor } from "../src/subscription-config/model.ts";
+import { availableProducts, changePriceDisplayMode, changeProduct, changeTrialPriceDisplayMode, changeTrialProduct, editorFromRecord, moveSku, newEditor, priceDisplayMode, productMap, removeSku, subscriptionErrorMessage, toDisplayConfig, unlinkTrial, validateEditor } from "../src/subscription-config/model.ts";
 import { catalogFixture, CONFIG_ID, editorFixture } from "./subscription-fixtures.mjs";
 
 test("new configurations start empty and cannot accidentally be enabled or default a demo product", () => {
@@ -51,6 +51,48 @@ test("trial choices enforce group, period, level, free offer and configuration o
   assert.deepEqual(available.map((p) => p.product_id), ["trial.week", "independent.trial"]);
   body.skus[1].product_id = "independent.trial";
   assert.deepEqual(availableProducts(body, 0, catalog.subscription.products, true).map((p) => p.product_id), ["trial.week"]);
+});
+
+test("Play Page and Modal link only free offers of the selected base, even when two plans reuse the same offer ID", () => {
+  const catalogs = catalogFixture();
+  const item = (id, free = false) => ({ ...catalogs.subscription.products[0], product_id: id, state: "ACTIVE",
+    has_free_trial: free, subscription_group_id: null, group_level: null });
+  const week = "cards/weekly/", year = "cards/yearly/";
+  const offers = [item(week), item(year), item(week + "welcome", true), item(year + "welcome", true),
+    item("other/weekly/welcome", true), item(week + "discount"), item("cards/weekly-plus/welcome", true)];
+  catalogs.subscription.products = offers;
+  for (const page of ["page", "modal"]) {
+    const body = editorFixture().body;
+    body.page_type = page;
+    const [sku] = body.skus;
+    sku.product_id = week;
+    sku.trial.product_id = week + "welcome";
+    const choices = () => availableProducts(body, 0, offers, true, "google-play").map(p => p.product_id);
+    const issues = () => validateEditor(body, catalogs, true, "google-play");
+    assert.deepEqual(choices(), [week + "welcome"]);
+    assert.deepEqual(issues(), []);
+    body.skus[1].product_id = week + "welcome";
+    assert.deepEqual(choices(), []);
+    body.skus.pop();
+    body.skus[0] = changeProduct(sku, year, productMap(catalogs), "subscription", "google-play");
+    assert.equal(body.skus[0].trial.product_id, "");
+    assert.equal(body.skus[0].trial.name, sku.trial.name);
+    assert.equal(body.skus[0].needs_trial_repair, true);
+    assert.deepEqual(choices(), [year + "welcome"]);
+    body.skus[0] = sku;
+    for (const invalid of [year + "welcome", week + "discount", "other/weekly/welcome", week + "removed"]) {
+      sku.trial.product_id = invalid;
+      assert.ok(issues().some(issue => issue.path === "skus.0.trial.product_id" && /基础方案/.test(issue.message)));
+    }
+    sku.product_id = week + "discount";
+    sku.trial.product_id = week + "welcome";
+    assert.deepEqual(choices(), []);
+    assert.ok(issues().some(issue => issue.path === "skus.0.trial.product_id"));
+    sku.product_id = week;
+    catalogs.subscription.products = offers.slice(0, 2);
+    assert.ok(issues().some(issue => issue.path === "skus.0.trial.product_id"));
+    catalogs.subscription.products = offers;
+  }
 });
 
 test("changing a product clears an invalid trial target but preserves marketing text and requires an explicit repair", () => {
@@ -269,4 +311,16 @@ test("price modes, default count and safe delays prevent invalid writes without 
   body.skus[1].is_default = true;
   const paths = validateEditor(body, catalogFixture()).map((i) => i.path);
   assert.ok(paths.includes("skus.1.price_mode")); assert.ok(paths.includes("close_delay_seconds")); assert.ok(paths.includes("skus"));
+});
+
+test("Play catalog failures identify which environment credentials or app permissions to fix", () => {
+  const message = code => subscriptionErrorMessage(Object.assign(new Error("service error"), { code }));
+  for (const code of ["GOOGLE_PLAY_PUBLISHER_NOT_CONFIGURED", "GOOGLE_PLAY_UNAVAILABLE"]) {
+    assert.match(message(code), /GOOGLE_PLAY_PUBLISHER_EMAIL/);
+    assert.match(message(code), /GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY/);
+  }
+  assert.match(message("GOOGLE_PLAY_PUBLISHER_PERMISSION"), /Play Console.*权限/);
+  assert.match(message("GOOGLE_PLAY_RECORD_NOT_FOUND"), /包名/);
+  assert.match(message("GOOGLE_PLAY_UPSTREAM_UNAVAILABLE"), /重试/);
+  assert.match(message("CATALOG_NOT_CONFIGURED"), /Apple/);
 });

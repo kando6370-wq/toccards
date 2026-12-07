@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,7 @@ import 'package:kando_app/features/profile/profile_page.dart';
 import 'package:kando_app/features/scan/scan_page.dart';
 import 'package:kando_app/features/search/search_controller.dart';
 import 'package:kando_app/features/search/search_page.dart';
+import 'package:kando_app/features/subscription/google_play_controller.dart';
 import 'package:kando_app/features/subscription/subscription_controller.dart';
 import 'package:kando_app/features/subscription/subscription_entitlement_cache.dart';
 import 'package:kando_app/shared/currency/currency.dart';
@@ -48,6 +50,7 @@ import 'package:kando_app/shared/ui/toast.dart';
 import 'package:skeletonizer/skeletonizer.dart';
 
 import '../support/in_memory_auth_storage.dart';
+import '../support/legacy_free_play_controller.dart';
 import '../support/load_inter_fonts.dart';
 import '../support/in_memory_portfolio_amount_hidden_storage.dart';
 import '../support/home_fixture_asset_bundle.dart';
@@ -727,6 +730,66 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  }
+
+  for (final (width, textScale, singleRow) in [
+    (359.0, 1.0, true),
+    (360.0, 1.0, true),
+    (393.0, 1.0, true),
+    (360.0, 1.3, false),
+    (320.0, 1.0, false),
+  ]) {
+    testWidgets(
+      'Play Home keeps its crown, tabs and currency usable at '
+      '${width.toInt()} width and ${textScale}x text',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 804);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          _mockResponsiveHomeApp(
+            platform: TargetPlatform.android,
+            isAndroidFreeLaunch: true,
+            playPolicy: const PlayPolicy(
+              package: 'com.kando.kandoApp.beta',
+              metered: false,
+            ),
+            textScale: textScale,
+            useKandoTheme: true,
+          ),
+        );
+        await _waitForHomeAuth(tester);
+
+        final tabs = tester.getRect(find.byKey(const Key('home-mode-tabs')));
+        final crown = tester.getRect(
+          find.byKey(const Key('home-premium-top-entry')),
+        );
+        final currency = tester.getRect(
+          find.byKey(const Key('home-currency-control')),
+        );
+        expect(crown.center.dy, tabs.center.dy);
+        expect(currency.right, width - 20);
+        if (singleRow) {
+          expect(currency.center.dy, crown.center.dy);
+          expect(currency.left, greaterThan(crown.right));
+        } else {
+          expect(currency.top, greaterThan(tabs.bottom));
+        }
+        for (final label in ['Overview', 'Performance']) {
+          final tab = find.byKey(Key('home-${label.toLowerCase()}-tab'));
+          final text = find.descendant(of: tab, matching: find.text(label));
+          expect(
+            tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+            isFalse,
+          );
+        }
+        await tester.tap(find.byKey(const Key('home-currency-control')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('home-currency-search')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
   }
 
   for (final width in [360.0, 390.0]) {
@@ -3821,6 +3884,7 @@ Widget _mockHomeApp([
 Widget _mockResponsiveHomeApp({
   required TargetPlatform platform,
   required bool isAndroidFreeLaunch,
+  PlayPolicy? playPolicy,
   double textScale = 1,
   PortfolioApiClient? performanceApi,
   HomeRepository homeRepository = const _EmptyDefaultHomeRepository(),
@@ -3835,6 +3899,10 @@ Widget _mockResponsiveHomeApp({
         appCommercialPolicyProvider.overrideWithValue(
           AppCommercialPolicy(isAndroidFreeLaunch: isAndroidFreeLaunch),
         ),
+        if (playPolicy != null)
+          playPolicyProvider.overrideWithBuild((_, _) => playPolicy)
+        else if (isAndroidFreeLaunch)
+          playPolicyProvider.overrideWith(LegacyFreePlayController.new),
         authStorageProvider.overrideWithValue(storage),
         authRepositoryProvider.overrideWithValue(
           LocalPlaceholderAuthRepository(storage),

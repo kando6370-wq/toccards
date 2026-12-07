@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
+import '../../shared/api/api_environment.dart';
 import '../../shared/api/api_request_id.dart';
 import 'auth_models.dart';
 import 'auth_storage.dart';
@@ -22,6 +24,9 @@ class AuthSessionInterceptor extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    if (AppConfig.isTestEnvironment && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      options.headers['X-Play-Dev-Metering'] = '1';
+    }
     unawaited(_attachCurrentToken(options, handler));
   }
 

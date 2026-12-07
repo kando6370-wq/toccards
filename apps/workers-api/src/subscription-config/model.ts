@@ -97,7 +97,7 @@ export async function payloadHash(value: unknown): Promise<string> {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function parseDisplayConfig(input: unknown): { config: DisplayConfig | null; issues: FieldIssue[] } {
+export function parseDisplayConfig(input: unknown, maxProductId = 255): { config: DisplayConfig | null; issues: FieldIssue[] } {
   const issues: FieldIssue[] = [];
   const issue = (path: string, message: string) => { issues.push({ path, message }); };
   const fields = (value: Record<string, unknown>, allowed: string[], path: string) => {
@@ -155,7 +155,7 @@ export function parseDisplayConfig(input: unknown): { config: DisplayConfig | nu
     const path = "skus." + index + ".";
     if (!isRecord(value)) { issue(path, "SKU must be an object."); continue; }
     fields(value, [...copyKeys, "product_id", "product_type", "price_mode", "weekly_only", "hide_price", "is_default", "trial"], path);
-    const productId = text(value.product_id, path + "product_id", 255, true);
+    const productId = text(value.product_id, path + "product_id", maxProductId, true);
     if (productId !== productId.trim()) issue(path + "product_id", "Product ID cannot contain surrounding whitespace.");
     if (!["subscription", "non_consumable"].includes(value.product_type as string)) issue(path + "product_type", "Unknown product type.");
     if (!["actual", "weekly"].includes(value.price_mode as string)) issue(path + "price_mode", "Unknown price mode.");
@@ -169,7 +169,7 @@ export function parseDisplayConfig(input: unknown): { config: DisplayConfig | nu
       if (!isRecord(value.trial)) issue(path + "trial", "Trial override must be an object or null.");
       else {
         fields(value.trial, [...copyKeys, "product_id", "price_mode", "weekly_only", "hide_price"], path + "trial.");
-        const target = text(value.trial.product_id, path + "trial.product_id", 255);
+        const target = text(value.trial.product_id, path + "trial.product_id", maxProductId);
         if (target !== target.trim()) issue(path + "trial.product_id", "Invalid Product ID.");
         if (Object.hasOwn(value.trial, "price_mode") &&
             value.trial.price_mode !== "actual" && value.trial.price_mode !== "weekly") {

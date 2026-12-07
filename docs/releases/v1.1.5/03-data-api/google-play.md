@@ -1,0 +1,159 @@
+# Android Google Play 订阅与对账
+
+安装证明使用 Play Integrity 已核实的包名、签名、构建号和时间。首次游客会话写入 PostgreSQL，邮箱注册、登录和 Google 登录从当前安装的可信会话承接证明。已有会话可在 `POST /api/v1/entitlements/google/installation` 提交绑定当前会话的新证明。旧版请求仍使用原认证格式。Linux dev 的安装证明豁免仅用于认证，计费构建身份需要真实 Play 证明。
+
+`0019_google_play_subscriptions.sql` 为业务环境和 Google package 创建独立的配置、存量资格、购买、订单、通知和审计存储。先在相应环境迁移，再发布调用这些表的服务。回退应用版本时保留表和已入账事实。`GOOGLE_PLAY_PACKAGE_NAME` 与 `APP_ENVIRONMENT` 共同确定 scope。批准存量截止时间和首个计费构建后，通过参数化的 `google_play_prepare_rollout(scope, cutoff, first_build)` 一次性快照该环境的 Android 空间。`metering_enabled` 控制新版额度，`sales_enabled` 控制新售，默认均关闭。新额度只统计预留时记录了本批次的免费扫描。测试交易要求空间已登记在对应 scope 的 `google_play_test_space`。
+
+服务端使用独立的 `GOOGLE_PLAY_PUBLISHER_EMAIL` 和 `GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY` 请求 Publisher API。`GOOGLE_PLAY_TOKEN_HASH_KEY` 使用 32 字节随机密钥的无填充 base64url，作为稳定索引密钥保存。`GOOGLE_PLAY_ENCRYPTION_KEYS` 以逗号分隔 `keyId:base64url`，首项用于写入，旧项用于回查历史密文。轮换加密密钥时保留旧项，索引密钥变更需先迁移历史映射。应用和后台均通过服务端访问商店。
+
+## 环境与商店通知
+
+Linux kd201 的 `development` 使用独立 PostgreSQL。Cloudflare 的 `production` 使用生产 PostgreSQL。各自在发布 API 前依次执行 `0019`、`0020` 和 `0021`。`0019` 提供计费、通知和账务表，`0020` 为 Google 订单增加商店服务周期和首笔扣款归因，`0021` 为 Google 通知增加可空的脱敏 JSON 字段。旧服务仍可写入收件箱，回退时保留该字段和已有快照。Billing 制品、Play 发布轨道、业务环境、Google 标记的测试交易是不同维度。每个环境按实际安装包配置 package 和自己的密钥。
+
+Pub/Sub 推送到 `POST /api/v1/google-play/notifications`。每个环境配置 `GOOGLE_PLAY_PUSH_AUDIENCE`、`GOOGLE_PLAY_PUSH_EMAIL`、`GOOGLE_PLAY_PUSH_SUBSCRIPTION` 和 `GOOGLE_PLAY_TOPIC`。服务端验证 Google 签名、受众、服务账号、订阅名和 package，以 topic 和消息 ID 去重。测试消息只验通道，退款审核消息单独隔离。已支持的订阅事件和订阅商品的作废事件触发商店回查。作废回扫按页保存进度，完成时间窗后保留一天重叠范围。已绑定的过期 token 可以凭真实订单号补账。生产回查、测试下单和价格配置需使用对应环境的授权账号。
+
+### dev 周订阅与年订阅（2026-12-02）
+
+Google Play 回读 `com.kando.kandoApp.beta` 的 `cardai.dev`，`cardai-dev-weekly-auto-v2` 为 `ACTIVE / P1W`，`cardai-dev-yearly-auto-v2` 为 `ACTIVE / P1Y`。美国区分别为每周 USD 4.99、每年 USD 69.99。旧的两个 `-auto` 方案均为 `INACTIVE / P1M`。其他地区以 Play 设备报价为准。
+
+Page、Modal 各自优先采用已启用的配置。无配置时仅使用对应环境的两个无优惠基础方案，付款前复核当前账号、本位置的方案和全部价格阶段。服务端对兜底方案精确匹配环境、包名、商品、基础方案及空优惠 ID。旧方案和单独优惠依原商品准入规则验单与恢复。收入事件仍依赖商品绑定。
+
+在 kd201，开启开发安装豁免的 beta 侧载包可测试免费皇冠、Performance 锁定、一个自定义收藏夹和相机／相册共用的 10 次成功扫描。测试标志仅用于对新版侧载会话施加限制。已登记的存量用户继续使用原资格。真实结算需要可信 Play 构建及已启用的新售和计费开关，测试交易还需已登记的账号空间。2026-12-02 回查时，rollout、测试空间与可信构建均为空，Play Integrity 包名、证书与服务账号尚待配置。
+
+### 后台查询通知
+
+在「数据统计」分别打开「苹果通知消息」和「谷歌通知消息」。谷歌通知可按 UID、原始交易 ID、订单 ID、SKU、消息类别、通知类型、环境、处理状态、消息 ID 和 UTC 创建时间查询，默认查看正式购买。原始交易 ID 取同一购买链最早已核实的订单。详情分别展示原始交易 ID、通知携带的订单 ID 和该购买最近的订单。订单 ID 还可匹配同一购买凭证的已核实关联订单。业务环境和包名由当前 API 决定，筛选选项、分页、详情和重试均限定在该范围。通道测试和环境未核实的通知可通过环境筛选查询。
+
+通知名称按产品《订阅通知状态.csv》展示，覆盖 19 个订阅事件、2 个一次性商品事件、2 种退款类型、拒付待审核、通道测试和未知通知。详情包含处理结果与脱敏通知快照。退款原因值 `7` 显示「拒付申请待审核」，历史消息缺少原因时显示「退款待审核（未确认原因）」。一次性商品通知和待审核退款供排查，已核实的交易继续由原账务流程入账。历史作废消息和主动回扫若缺少退款类型，显示「未记录退款类型」。
+
+运营可在详情查看并复制新收到的脱敏 JSON。购买与退款令牌、账号标识和推送认证信息均从快照排除。历史记录及主动回扫显示现有字段和快照缺失原因。只有超级管理员可说明原因后重新处理失败消息。
+
+2026-11-26 本地核对了 25 条通知映射。Admin 99 项测试和服务端 4 个文件的 79 项专项测试通过，覆盖 Google 签名投递、幂等、脱敏、环境隔离、受控重试，以及 Apple 通知和订单汇总。dev 与 prod 的 Admin 构建通过。本机浏览器使用模拟通知验证了查询、重置、刷新和退款详情，真实 Play 推送仍待联调。
+
+### Linux dev 后台配置与查询（2026-11-27）
+
+kd201 上的管理员打开 Google Play 通知或订阅配置时，通知列表、筛选选项、商品和展示配置接口均返回 `503 GOOGLE_PLAY_NOT_CONFIGURED`。运行容器缺少 `GOOGLE_PLAY_PACKAGE_NAME`，独立数据库的迁移已到 `0021`。在 `shared/.env` 补入 Android 测试包名 `com.kando.kandoApp.beta` 后，仅用当前镜像重建 API，health 返回 200。Linux 配置样例已补入相同包名。该设置决定后台读取的环境和包名，新售和计费仍由对应开关控制。
+
+功能分支提交 `a2af9ab1` 将 Google 配置写入和订单补账改为调用后台已有的 `createRequestId()`，支持内网 HTTP。本地登录回归覆盖通知、筛选选项、商品、配置和订单五个入口，空数据均返回 200，显式刷新商店目录仍要求 `GOOGLE_PLAY_PUBLISHER_EMAIL` 和 `GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY`。测试包的真实通知投递还需要配置该环境的 Pub/Sub。Admin 100 项和服务端专项 88 项通过，代码复核确认请求权限、幂等字段和 Apple 业务路径沿用原实现。
+
+管理员重新登录 kd201 后，Google 通知列表、筛选选项、商品、展示配置和订单五个接口均返回 HTTP 200。通知页显示开发环境和测试包名，列表为空。订阅页和弹窗均显示「未启用 · 版本 0」。订单统计默认显示正式购买，订单数为 0。iOS 订阅配置、苹果通知及原订单统计的读取接口也返回 200。
+
+复验时远端 `dev` 为 `c337da8a`，尚未包含 `a2af9ab1`。kd201 实际加载的 `index-CPmA0NRy.js` 在保存 Google 配置和订单补账时仍直接调用 `crypto.randomUUID()`，内网 HTTP 页面没有此方法。这两项需在修复发布至 dev 后复验。本次仅查询后台，未保存或启用配置、补账或发起商店交易。
+
+### 从 Play 刷新目录
+
+打开配置页时，后台从当前环境的数据库读取已审批商品和展示配置。点击「从 Play 刷新目录」后，服务端才加载实时目录。审批商品和启用展示配置时，服务端会再次核对在售状态。2026-11-27 在 kd201 的 API 容器和持久配置中分别核对变量是否有值，确认测试包名为 `com.kando.kandoApp.beta`，Publisher 邮箱和私钥均缺失。截图中的 `GOOGLE_PLAY_UNAVAILABLE` 发生在请求 Google 之前。
+
+1. 由管理员在服务账号所属 Google Cloud 项目启用 Google Play Developer API，并在 Play Console「用户和权限」中给该账号授予目标测试应用的目录访问权限。Google 按包名列出订阅。此前发布的 Internal 221 属于 `com.cardai.tcg`，kd201 查询的是 `com.kando.kandoApp.beta`。[内部测试包记录](../05-delivery/google-play-internal-221.md)
+2. 通过私有配置渠道将同一服务账号 JSON 的 `client_email` 和 `private_key` 分别写入 kd201 的 `~/apps/toccards-test/shared/.env` 中的 `GOOGLE_PLAY_PUBLISHER_EMAIL` 和 `GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY`。重建当前 release 的 API 容器，使新配置生效。
+3. 重新进入 Google Play 订阅配置，点击刷新。成功时显示可向新订阅者销售的自动续订方案。返回空目录时核对测试包下基础方案的激活状态和可售地区。缺少凭据时接口返回 `503 GOOGLE_PLAY_PUBLISHER_NOT_CONFIGURED`。Google 拒绝访问时返回 `GOOGLE_PLAY_PUBLISHER_PERMISSION`。后台在商品目录卡片中保留原因供排查和重试。
+
+本地验证通过 Admin 101 项、Workers 6 个相关文件 82 项、Linux 预检 8 项、Admin/API 类型检查及 dev/prod Admin 构建。首次运行 Workers 专项时额外命中了 `.wrangler` 中历史源码副本的 2 个失败用例。上述 82 项为按仓库正式测试范围排除该目录后的结果。Linux dev 发布包 dry-run 通过，包含 3 项 bundle 测试。真实后台构建配合模拟商店响应，在浏览器验证了首次打开只读已审批商品、刷新失败后重试、成功空目录、返回在售方案及再次失败后禁用旧选项。代码复核覆盖目录调用方和 iOS 订阅配置错误处理。kd201 实际页面的本轮浏览器会话已回到登录页。真实测试包的刷新仍待 Publisher 授权和注入后用管理员会话复验。
+
+### 测试包空目录的实测结果（2026-11-27）
+
+`card dev` 的服务账号仅获得 `com.kando.kandoApp.beta` 的应用只读权限。kd201 使用本机生成的私钥，Google Cloud 保存对应的公钥证书，有效期至 2027-11-27。轮换时须在到期前向同一服务账号添加新证书，更新 dev 私钥、重建 API 并实测刷新后再撤销旧证书。
+
+服务账号 OAuth 返回 200。测试包没有订阅时，Google 的实时订阅列表返回 HTTP 204，响应体为空。旧版后台把空响应视为无效目录，实测刷新返回 `503 GOOGLE_PLAY_CATALOG_UNAVAILABLE`。现在目录分页遇到 204 时返回已读到的条目，首个订阅列表为空时显示空目录，优惠列表为空时保留在售基础方案。HTTP 200 返回 JSON `null` 仍报目录异常，拒绝访问仍报权限错误。订单、验单和 Apple 路径的校验保持独立。
+
+kd201 的 watcher 已发布 `dev@f5bf69d1`。API 健康，实际预检无待迁移项。在运行容器内执行同提交的目录读取，使用容器自带的 dev 凭据访问 Google，得到 0 条记录。修复前已在登录态后台点刷新复现 503；部署后重新登录 kd201，在「Google Play 订阅配置」点击「从 Play 刷新目录」，`GET /api/v1/admin/google-play/products?refresh=1` 返回 HTTP 200，页面显示「当前应用没有可向新订阅者销售的自动续订方案」，未显示异常提示。Google、Apple 订阅及权益服务端回归共 216 项通过，Linux 打包专项 3 项通过。
+
+同日已将 `card dev` 的 `1.0.8+222` 发布到内部测试轨道，Play Console 的订阅页已出现可用的「创建订阅内容」。该包使用独立 beta 上传证书和 kd201 API，包含 Billing Library 9.1.0 及 `com.android.vending.BILLING`。包名、签名和 20 个 64 位原生库的 16 KB 对齐均已核对。AAB 来源为 `c84f23e8`，SHA-256 为 `8305f678b303a0c7817f021da39330513193b83a5c0b6b781e0c9b899490fa49`。发布时测试人员列表为空，商品定价、基础方案、真机购买与 RTDN 联调待完成。
+
+## 订单与收入
+
+在「数据统计 → 订单统计」统一查询 iOS 和 Android 订单，默认查看正式购买。按平台切换国家和 SKU 选项，同一国家兼容两端的两位和三位代码。`GET /admin/billing/orders`、`/options` 和 `/export` 使用当前环境授权的 Apple 商品与 Google 包名。分页按订单时间倒序，合计和 XLSX 使用已应用的筛选条件。订单列表保留扣款原额和累计成功退款金额，顶部金额合计按 USD 净额计算。金额未核实的订单在汇总标记待对账，已核实的部分退款金额仍计入退款合计。
+
+Android 订单的安装时间取服务端首次记录该安装的 UTC 时间（`app_installation.first_seen_at`）。游客订单保留 `guest:<UID>`，通过原 Android 游客的 `device_id` 对应安装记录，即使安装当前关联的 UID 已变更，也能查到原来的时间。注册账号订单按其 UID 取最早的 Android 安装记录。缺少对应安装记录时，列表显示 `--`。安装日期筛选与 XLSX 导出使用同一字段。
+
+Google 按完整订单号合并账务事件。订单时间取最近的成功退款时间、扣款时间或已核实周期开始时间，扣款次数根据链上已核实的正金额扣款计算。点击 Android 订单 ID 可查看扣款、成功退款和汇率快照。超级管理员可从订单统计发起报告订单补账。原 Apple 统计接口及 Google 事件明细接口继续供既有调用方使用。新增接口限 Admin，复用 `0019` 至 `0021` 的已有关联数据。
+
+Android 的 Firebase 收入使用 Play 与 Analytics 的自动集成。Flutter 的 Apple 手动收入通道继续只处理 App Store 交易。若选择 **Singular SDK** 作为 Google 首次付费的上报方，财务先核对该应用的现有自动导入，再在对应环境设置 `GOOGLE_PLAY_SINGULAR_SDK_FROM` 为 UTC 切换时间，例如 `2026-12-01T00:00:00Z`。默认关闭。时间只用于划分上报责任，实际启用日由运营确定。
+
+只有 Google 已验证的正式订单、已处理且大于零的金额，以及能由商店服务周期确定的首次付费，才会生成回执。已核实的免费试用转付费也可生成一次回执，即使两个订单倒序到达。商品准入提供事件名，事件键包含业务环境、商店、包名和完整订单号。当前 Android 账号下的一个安装负责交给 Singular，回执确认中断后由同一安装重试，另一台设备恢复购买不会重新发送。SDK 本地接收和供应商后台入账分别验收。续费及退款记录以服务端账本为准。
+
+### Android 游客订单安装时间核对（2026-12-07）
+
+kd201 的 `dev@42a66197` 直接用订单 `owner_id` 匹配安装 `uid`。在同一只读事务内对照 dev beta 的 14 笔游客测试订单，旧查询全部返回空，去掉 `guest:` 前缀只能匹配 12 笔，另外 2 笔的安装已关联其他 UID。按原游客的安装标识读取后，14 笔均取到首次时间，逐单核对只有安装时间这一列变化。
+
+Windows 本地使用 Node 22.23.4 和 pnpm 11.28.10。修复前 `billing-order-report.postgres.test.ts` 有 3 项失败，修复后 6 项全部通过。Workers 账务、订阅和账号相关回归共 137 项通过，Admin 全量 104 项通过，两者的 `type-check` 均通过。代码复核确认游客查询按 Android 平台和安装主键匹配，注册账号继续取同 UID 最早的 Android 安装时间。该修复已在本地验证，dev 页面验收待服务端部署后进行。
+
+## Android 后台展示配置
+
+「订阅配置 → Google Play」沿用 iOS 后台的配置列表、编辑工具栏与 SKU 卡片样式。按订阅页和订阅大弹窗分别进入编辑，选择已审批的商品、基础方案和优惠，设置展示顺序与默认项，预览后保存草稿。启用草稿和停用在列表单独操作，写操作提交原因和预期版本。商品目录仍可从 Play 手动刷新，对应的收入事件名由超级管理员审批。
+
+### Google Play 免费试用关联（2026-12-02）
+
+在订阅页或订阅大弹窗的编辑器中，开启试用切换，选择一个基础方案，再从「关联免费试用优惠」选择 Offer ID。候选来自同一订阅和基础方案，要求优惠已启用、在有效期内，且至少一个向新订阅者开放的地区有免费的首个价格阶段。纯折扣和本配置中已占用的优惠不会出现在候选中。目标以完整的 `订阅 ID/基础方案 ID/优惠 ID` 保存，切换周、年方案时须重新选择，即使两个方案用同一个 Offer ID 也不能沿用。基础方案及其关联优惠均需准入才能启用配置。
+
+此前编辑器、服务端和 Flutter 都按 Apple 的订阅组、周期及等级判断试用，导致 Play 折扣优惠也能作为关联起点。现在保存和启用均按 Play 实时目录校验。Android 只在当前账号的商店报价包含所关联的免费阶段时显示试用开关，结算再次核对报价并使用 Google 返回的优惠令牌。iOS 按 StoreKit 商品所在组、周期、等级和免费试用信息匹配。
+
+12 月 2 日通过 kd201 只读复查 `cardai.dev`，周基础方案 `cardai-dev-weekly-auto-v2` 的 `trial-3days` 已从草稿变为 `ACTIVE`，首阶段免费 3 天，覆盖香港在内的 174 个地区。年基础方案 `cardai-dev-yearly-auto-v2` 的优惠列表为空。用 `2ea65df0` 的 Admin 候选筛选和 API 校验读取这份真实目录，Page 和 Modal 均能选中周方案试用，均拒绝把该优惠关联到年方案。
+
+本地回归先复现了合法优惠缺少 Apple 等级时被拒，以及 App 允许从折扣优惠再关联试用。修复后，实际 Admin dev 构建配合本地目录样例在浏览器验证了周方案的空状态、刷新后选择 `trial-3days`，以及切换到年方案时清除同名关联。代码复核覆盖 Page/Modal 的保存、启用、商品准入和支付前报价复查。内存 PostgreSQL 集成测试覆盖优惠在启用前失效，Flutter 测试覆盖当前账号失去优惠后的结账拦截和 iOS 试用回归。
+
+使用 Node 22.23.4 和 Flutter 3.47.9，本地 Admin `node --test test/*.test.mjs` 通过 104 项，Workers 的 `src/subscription-config`、`src/google-play`、`src/entitlements` 通过 223 项，Flutter 的 Google Play、订阅展示、启动、平台策略及恢复相关 7 个测试文件通过 147 项。两项 `tsc --noEmit`、依赖方向检查、Admin dev 构建和 `flutter analyze --no-pub` 均通过。kd201 的 Page 和 Modal 均无生效配置，商品准入、计费批次、可信构建会话和测试账号空间记录均为 0。真机免费试用交易待 dev 配置 Play Integrity、开放测试购买并登记测试账号后验收。
+
+### 2026-12-02 dev 购买联调与扫描额度验收
+
+从 `33754c34` 构建了 `com.kando.kandoApp.beta` 的 `1.0.8+228`，使用 kd201 API、Play 云项目号 `1030914046373` 和独立 beta 上传证书。AAB 的 Billing Library 9.1.0、结算权限、签名、包名和 20 个 64 位库的 16 KB 对齐检查通过，SHA-256 为 `37a54c999a1be03f0f7ac442059efa5ac752ff81d4ba78684dab4a5d289591f8`。`card dev` 内部测试的第 2 个 release 已保存 228 草稿，已发布版本仍为 222。Google Publisher 对 228 生成的 APK 返回 dev 分发证书 SHA-256 `49BE4273A3BCBBB1FA6CB3E5C2B358ACB9A32D2E85CF86115025E97E34423F68`。Play Console 的项目关联页要求同意服务条款，当前测试名单均未选中。真机结算需要完成项目关联、接入独立的 dev Integrity 服务账号、设置测试计费批次并登记许可测试账号。
+
+在 kd201 用独立 Android dev 游客和仓库的卡图走预留与识别，10 次成功后余量由 10 降至 0，第 10 次按相同请求 ID 重发仍消费 10 次，第 11 次预留返回 HTTP 403 `SCAN_QUOTA_EXHAUSTED`。PostgreSQL 回查有 10 次已消费和 10 条识别成功记录。该游客访问 Performance 返回 HTTP 403 `PREMIUM_REQUIRED`。MediaCraft API 36 的隔离用户用 227 测试包调用后置相机，成功识别后界面由 10 降至 9，失败的相册导入保留 9，后续拍照可继续扣至 7。模拟器在连续拍摄过程中退出，模拟器上的耗尽弹窗仍待复验。小米 14 Pro 此前已实际验证相册成功识别由 10 降至 9。Flutter 扫描页和 Google Play 相关 193 项回归通过。真实购买、恢复与购买后的无限扫描仍待测试账号联调。
+
+### 订阅按钮与 Android 三键导航（2026-12-03）
+
+Page 和 Modal 都可以切换 Google Play 已报价的方案。服务端通过 `sales_available` 决定本次会话能否购买。已选中真实报价但当前安装尚未通过验证时，按钮显示 `Google Play verification required`。已验证安装在新售不可用时显示 `New subscriptions unavailable`。允许新售后按钮显示所选方案的购买文案，点击会重新检查资格、方案和报价。Restore 仍可使用。
+
+小米 14 Pro 的 dev `1.0.8+229` 可显示每周 HK$39.90、每年 HK$548.00，但两个入口都只显示灰色 `SUBSCRIBE`。kd201 只读查询确认该环境的测试包新售批次、`229` 可信构建会话和测试空间均为 0。页脚原来只留了 16 个逻辑像素，Terms 与 Privacy 在真机上落在 y=3085–3141，进入了从 y=3035 开始的导航栏。Android 页脚现在将系统报告的底部安全区加入原有间距，方案列表在剩余空间内滚动。iOS 使用原有的页脚位置。
+
+小米 14 Pro 通过 ADB 覆盖安装 dev `1.0.8+230` 后，周、年方案仍有上述报价，两个入口都显示 `Google Play verification required`。kd201 只读核对的 `230` 可信构建会话、dev 测试包的计费批次和测试账号空间均为 0。API 缺少 Play Integrity 的包名、Play 应用签名证书摘要及服务账号邮箱、私钥。代码复核确认，侧载 dev 会话可以测试免费扫描额度，购买则要求可信构建达到批次最低版本，且启用计费和新售。登记测试账号空间用于测试交易验单与权益发放。内部测试安装后，应核对 `verified_build` 与手机安装版本一致、`sales_available=true`，再发起测试订单。
+
+在同一台小米的三键导航模式下，`+230` 全屏页和 Performance 弹窗的协议链接均位于 y=2920–2976，链接底边距导航栏上沿 59 个物理像素。分别点击全屏页的 Terms of Use 和弹窗的 Privacy Policy，均成功打开浏览器。修复前覆盖两个入口的 4 个回归用例失败，修复后 138 项 Flutter 订阅相关测试以及 `flutter analyze --no-pub` 通过。真实测试购买、购买后权益及 iOS 真机仍待验收。
+
+### 相册的最后一个队列位置（2026-12-02）
+
+MediaCraft API 36 上的 `1.0.8+227` 在同一队列连续成功识别 9 张后还有 1 次免费额度。再次点相册，系统选图器没有打开，队列直接增加一条 `Failed`。相册根据队列剩余位置传入选图上限，`image_picker` 的多选接口拒绝 `limit=1`。Android 与 iOS 共用的适配器现在在只剩一个位置时调用单选相册，取消选图不生成扫描记录，两个以上的位置继续使用多选。
+
+回归用例在修复前抛出 `Invalid argument (limit): cannot be lower than 2: 1`，修复后通过。Flutter 3.47.9 扫描、额度和 Google Play 专项 220 项以及 `flutter analyze --no-pub` 通过。dev 调试包 `1.0.8+229` 已在小米 14 Pro 上覆盖安装。隔离模拟器覆盖安装后，同一游客保留 1 次额度，成功识别后显示 0 次。点击拍照和相册均打开含恢复入口的订阅页，关闭后仍为 0 次。iOS 真机尚待复验。
+
+在 `+229` 上用新的隔离游客连续从相册识别 9 张。第 10 个队列位置打开系统单选，取消后队列仍为 `9/9`、余量 1 次，重新选择成功后为 `10/10`、余量 0 次。原 MediaCraft API 36 和小米 14 Pro 均已覆盖安装 dev `+229`。从 `a4be3169` 构建的独立 beta 签名 AAB 已通过 Billing 9.1.0、签名与 16 KB 对齐校验。Play Console 内部测试第 2 个发布版本已保存为 `229 (1.0.8)` 草稿，已发布版本仍为 `222`。真实测试交易和恢复待项目关联、dev 销售批次与许可测试账号就绪后验收。
+
+kd201 已部署 `dev@67edaff0` 的 Google Play 试用关联修复。发布清单、当前版本和 watcher 记录一致，API 与数据库健康，迁移进程退出码 0。后台 11 个 HTTP 静态文件以及 API 容器的服务端文件与对应发布产物逐字节一致。订阅页与弹窗的生效配置、测试新售批次和可信会话记录各为 0。
+
+### 2026-11-30 本地验证
+
+浏览器使用本地模拟数据打开合并订单统计，验证了 Android 筛选、账务明细、苹果通知抽屉、谷歌原始交易查询和脱敏详情。Android 配置验证了离开未保存编辑的提示、保存草稿，以及订阅页单独启用和停用。Admin 101 项和服务端 6 个文件的 78 项专项测试通过，覆盖跨端分页、国家代码、扣款与退款、XLSX、通知筛选与隔离、旧订单和订阅配置。`pnpm lint`、`pnpm type-check`、Linux 和生产模式的 Admin 本地构建均通过。命令使用 Node 22.20.0 和 pnpm 11.28.10，pnpm 提示当前 Node 低于仓库声明的版本。真实商店交易、实时通知及 dev/prod 配套发布待验。
+
+## 客户端兼容与本地验证
+
+设备平台决定登录方式、账号空间及商店。登录完成后，Android 按本次安装的服务器策略展示免费能力和购买入口。首次启动可以先建立游客会话。切换账号时立即撤下上一个账号的权益，购买前重新检查方案、资格和全部价格阶段。Android 删号弹窗提示在 Google Play 取消续订。iOS 继续使用 StoreKit 购买、恢复和到期刷新。
+
+新版 Android 冷启动及订阅入口按实际 iOS 流程进入 Page 或 Modal。两个位置独立启停，停用、目录为空、商店离线时可以查看兜底页和关闭、恢复或重试。Play 新售开关、受信构建及报价复核决定能否付款。已核实的游客购买可随注册承接。运营配置步骤、旧草稿转换及 Lifetime 范围见[订阅实际调用链](../01-flows/subscription-parity.md)。
+
+2026-11-26 使用仓库工具链完成本地验证。
+
+| 验证 | 结果 |
+| --- | --- |
+| Flutter 3.47.9 / Dart 3.13.7 | 两个包静态分析通过。App 1,486 项、subscription-core 15 项测试通过。覆盖变价、优惠失效、待付款、恢复、换账号和收入回执重试。 |
+| 旧版 iOS 源码合同 | 固定 `1.0.4+161` 和 `1.0.5+163` 各通过 24 项。 |
+| 服务端、后台、官网 | Workers 118 个文件、974 项，Admin 97 项，官网 234 项。PostgreSQL 用例覆盖签名与重放、替换链、历史退款、并发写回、试用转付费与测试交易隔离。根依赖方向和 TypeScript 类型检查通过。 |
+| 本地构建 | Android debug APK 的包名为 `com.kando.kandoApp.beta`，`aapt` 回读到 `com.android.vending.BILLING` 及 Billing Library `9.1.0`。Cloudflare prod 与 Linux dev 的发布包完成 dry-run。 |
+
+### Android 订阅入口回归（2026-11-26）
+
+修复前，个人中心只根据新售总开关展示订阅页入口，扫描达到上限时直接打开弹窗。用 Flutter 实际路由和页面测试四种启停组合，修复前三种失败，仅两者同时启用通过。修复后四种组合全部通过，两个位置停用时仍可由个人中心提交已购凭据并取得测试权益。测试同时覆盖运营临时停用、下拉刷新、直接链接、网络异常后重试和换账号。代码复核确认付款前仍重新核对商店报价与本位置商品，iOS 入口继续进入原 StoreKit 页面。
+
+本轮 `flutter analyze` 通过，Flutter App 全量 1,493 项、共享订阅包 15 项通过。旧版兼容回归的当前 API 8 项通过，固定 iOS `1.0.4+161` 与 `1.0.5+163` 各通过 24 项。Flutter 页面测试使用模拟的 Play 目录和购买记录。
+
+商店联调仍需具备商品管理权限的账号、已配置的测试商品及真机。验收范围包括一笔 Play 购买、服务端确认、RTDN、后台导出和归因平台回读，以及 iOS 实机购买与恢复。存量截止时间、首个计费构建号、价格、市场及真实交易开放时间由产品和运营确定。
+
+### 内部测试 231 的首页、订阅配置与下载体积（2026-12-03）
+
+- 首页皇冠可见时，360 dp 默认字号的旧布局把货币按钮推到了第二行，两个控件的中心相差 50 dp。Flutter 修复在这个宽度收紧货币按钮内边距，保留完整标签、皇冠、币种符号和下拉入口。新增回归覆盖 320、360、393 dp 和放大字号，首页及 Play 相关 120 项测试和静态分析通过。该修复仍在本地开发分支，小米实机复验待进行。
+- 北京时间 16:00 只读核对 kd201。`development:google_play:com.kando.kandoApp.beta` 的「订阅大弹窗」已启用 `Test订阅大弹窗`，版本 1。「订阅页」的生效版本为 0，首页皇冠打开全屏页时显示周、年基础方案。要更改全屏页，在 dev 后台选择 Google Play，新增「订阅页」配置，保存后在列表启用，再重新打开皇冠。当时 231 有 2 个已验证会话，该包的新售批次和测试账号空间均为 0。
+- 用归档的 `1.0.8+231` AAB 和 `bundletool 1.18.3` 按 ARM64、中文、640 dpi、API 35 的示例配置生成 4 个 APK，文件合计 68,998,323 字节。`get-size total` 估算压缩下载为 40,596,451 字节，与测试人员看到的 69 MB 和 40.43 MB 相符。该估算使用本地设备规格样本。
+
+### kd201 内测包开启新购（2026-12-03）
+
+- 北京时间 17:08:16.800709，以 kd201 数据库事务时间为截止，为 `development:google_play:com.kando.kandoApp.beta` 建立批次。提交后独立回读确认 `minimum_build=231`、`metering_enabled=true`、`sales_enabled=true`。截止前的 35 个活跃 Android 游客和 1 个活跃 Android 注册账号均保留免费资格，按账号逐一比对完全匹配。
+- 当时已有的 2 个 231 版可信会话都属于存量免费账号，已登记测试账号数为 0。新购可用独立新账号在 Play 安装的 231 或更高版本上验证。从存量游客升级注册会继承免费资格。Google Play 服务端专项 18 项通过，测试订单及真机会员到账待新测试账号登记后验收。

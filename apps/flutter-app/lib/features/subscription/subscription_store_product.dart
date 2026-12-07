@@ -17,6 +17,8 @@ class SubscriptionStoreProduct {
     this.groupLevel,
     this.trialUnit,
     this.trialValue,
+    this.storeBillingTerms,
+    this.quoteIdentity,
     this.weeklyPrice,
     this.fourWeekPrice,
     this.isTrialProduct = false,
@@ -25,6 +27,7 @@ class SubscriptionStoreProduct {
   final SubscriptionProduct product;
   final DisplayProductType type;
   final String decimalPrice;
+  final String? storeBillingTerms, quoteIdentity;
   final String? periodUnit, groupId, trialUnit, weeklyPrice;
   final String? fourWeekPrice;
   final int? periodValue, groupLevel, trialValue;
@@ -47,6 +50,7 @@ class SubscriptionStoreProduct {
       ? 'one-time purchase'
       : 'every ${_period(periodValue!, periodUnit!)}';
   String get billingSummary {
+    if (storeBillingTerms case final terms?) return terms;
     final normal = type == DisplayProductType.nonConsumable
         ? '${product.displayPrice}, one-time purchase.'
         : '${product.displayPrice} $periodLabel. Auto-renews until cancelled.';
@@ -59,19 +63,27 @@ class SubscriptionStoreProduct {
     return normal;
   }
 
-  bool matchesTrial(SubscriptionStoreProduct target) =>
-      type == DisplayProductType.subscription &&
-      !isTrialProduct &&
-      !hasFreeTrial &&
-      target.type == DisplayProductType.subscription &&
-      target.canUseTrial &&
-      groupId != null &&
-      groupId == target.groupId &&
-      groupLevel != null &&
-      groupLevel == target.groupLevel &&
-      periodUnit == target.periodUnit &&
-      periodValue == target.periodValue &&
-      id != target.id;
+  bool matchesTrial(SubscriptionStoreProduct target) {
+    if (product.store != target.product.store ||
+        type != DisplayProductType.subscription ||
+        target.type != DisplayProductType.subscription ||
+        isTrialProduct ||
+        hasFreeTrial ||
+        !target.canUseTrial ||
+        id == target.id) {
+      return false;
+    }
+    if (product.store == SubscriptionStore.googlePlay) {
+      // PlayChoice keys are subscription/basePlan/offer. Only a base has an empty offer.
+      return id.endsWith('/') && target.id.startsWith(id);
+    }
+    return groupId != null &&
+        groupId == target.groupId &&
+        groupLevel != null &&
+        groupLevel == target.groupLevel &&
+        periodUnit == target.periodUnit &&
+        periodValue == target.periodValue;
+  }
 
   SubscriptionStoreProduct withEligibility(TrialEligibility value) =>
       SubscriptionStoreProduct(
@@ -84,6 +96,8 @@ class SubscriptionStoreProduct {
         groupLevel: groupLevel,
         trialUnit: trialUnit,
         trialValue: trialValue,
+        storeBillingTerms: storeBillingTerms,
+        quoteIdentity: quoteIdentity,
         weeklyPrice: weeklyPrice,
         fourWeekPrice: fourWeekPrice,
         isTrialProduct: isTrialProduct,
@@ -92,6 +106,7 @@ class SubscriptionStoreProduct {
 
   bool sameTerms(SubscriptionStoreProduct other) =>
       id == other.id &&
+      quoteIdentity == other.quoteIdentity &&
       type == other.type &&
       decimalPrice == other.decimalPrice &&
       product.currencyCode == other.product.currencyCode &&

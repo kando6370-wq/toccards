@@ -27,6 +27,7 @@ import '../collection/collection_page.dart';
 import '../collection/collection_controller.dart';
 import '../collection/collection_models.dart';
 import '../subscription/subscription_controller.dart';
+import '../subscription/subscription_navigation.dart';
 import '../subscription/subscription_entitlement_cache.dart';
 import '../subscription/premium_top_entry.dart';
 import 'home_controller.dart';
@@ -77,7 +78,7 @@ class _HomePageState extends ConsumerState<HomePage>
       subscriptionControllerProvider.select((value) => value.premiumState),
     );
     final freePremiumFeatures = ref.watch(
-      appCommercialPolicyProvider.select(
+      subscriptionAccessPolicyProvider.select(
         (value) => value.hasFreePremiumFeatures,
       ),
     );
@@ -173,10 +174,9 @@ class _HomePageState extends ConsumerState<HomePage>
                         range,
                         folderId: state.selectedFolderId,
                       ),
-                      onUnlock: () => _unlockPerformance(
-                        context,
-                        folderId: state.selectedFolderId,
-                      ),
+                      onUnlock: !isPro && ref.watch(subscriptionModalEntryVisibleProvider)
+                          ? () => _unlockPerformance(context, folderId: state.selectedFolderId)
+                          : null,
                       onRefresh: () =>
                           _loadPerformance(state.selectedFolderId, force: true),
                       onTopPerformerPressed: (performer) => context.push(
@@ -287,7 +287,7 @@ class _HomePageState extends ConsumerState<HomePage>
       return;
     }
     if (premiumState == AppPremiumState.unknown) return;
-    final result = await context.push<SubscriptionPaywallResult>(
+    final result = await context.openSubscriptionPaywall(
       subscriptionSheetLocation(scene: AnalyticsValue.sceneHomePerformance),
     );
     if (!mounted || !context.mounted || result == null) return;
@@ -314,13 +314,13 @@ class _HomePageState extends ConsumerState<HomePage>
     required AppPremiumState premiumState,
   }) async {
     if (range == HomeChartRange.oneYear &&
-        !ref.read(appCommercialPolicyProvider).hasFreePremiumFeatures) {
+        !ref.read(subscriptionAccessPolicyProvider).hasFreePremiumFeatures) {
       final resolved = premiumState == AppPremiumState.unknown
           ? await _resolvePremiumForRestrictedAction()
           : premiumState;
       if (!context.mounted || resolved == AppPremiumState.unknown) return;
       if (resolved == AppPremiumState.free) {
-        final result = await context.push<SubscriptionPaywallResult>(
+        final result = await context.openSubscriptionPaywall(
           subscriptionSheetLocation(scene: AnalyticsValue.sceneTimeRange),
         );
         if (!context.mounted || result == null) return;
@@ -339,7 +339,7 @@ class _HomePageState extends ConsumerState<HomePage>
   }
 
   Future<AppPremiumState> _resolvePremiumForRestrictedAction() async {
-    if (ref.read(appCommercialPolicyProvider).hasFreePremiumFeatures) {
+    if (ref.read(subscriptionAccessPolicyProvider).hasFreePremiumFeatures) {
       return AppPremiumState.premium;
     }
     final current = ref.read(subscriptionControllerProvider).premiumState;
@@ -519,7 +519,7 @@ class _HomePageState extends ConsumerState<HomePage>
   }
 }
 
-class _Header extends StatelessWidget {
+class _Header extends ConsumerWidget {
   const _Header({
     required this.currencyCode,
     required this.currencySymbol,
@@ -537,8 +537,10 @@ class _Header extends StatelessWidget {
   final VoidCallback onCurrencyPressed;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isAndroid = Theme.of(context).platform == TargetPlatform.android;
+    final showPlayEntry = isAndroid && ref.watch(subscriptionPageEntryVisibleProvider) &&
+        ref.watch(subscriptionControllerProvider.select((state) => state.premiumState)) == AppPremiumState.free;
     double androidSegmentWidth(double minimumWidth) {
       final textScaler = MediaQuery.textScalerOf(context);
       final scale = textScaler.scale(16) / 16;
@@ -561,8 +563,10 @@ class _Header extends StatelessWidget {
       onOverviewPressed: onOverviewPressed,
       onPerformancePressed: onPerformancePressed,
     );
-    final currencyControl = SizedBox(
-      width: 98,
+    const currencyWidth = 98.0;
+    const compactCurrencyWidth = 76.0;
+    Widget currencyControl({required bool compact}) => SizedBox(
+      width: compact ? compactCurrencyWidth : currencyWidth,
       height: 42,
       child: ClipRRect(
         key: const Key('home-currency-control'),
@@ -575,7 +579,7 @@ class _Header extends StatelessWidget {
             child: InkWell(
               onTap: onCurrencyPressed,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 3 : 12),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -655,18 +659,23 @@ class _Header extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // The two rows preserve full-size tab labels on compact screens.
         final tabsWidth = overviewWidth + 8 + performanceWidth;
-        final minSingleRowWidth = isAndroid
-            ? tabsWidth + 8 + 98
-            : 200.0 + 8 + 32 + 98;
-        if (constraints.maxWidth < minSingleRowWidth) {
+        final entryWidth = !isAndroid || showPlayEntry ? 32.0 : 0.0;
+        // Reserve the actual tabs and Play crown width before choosing one row.
+        final currencySpace =
+            constraints.maxWidth - tabsWidth - 8 - entryWidth;
+        final singleRow =
+            currencySpace >= (showPlayEntry ? compactCurrencyWidth : currencyWidth);
+        final currency = currencyControl(
+          compact: singleRow && currencySpace < currencyWidth,
+        );
+        if (!singleRow) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               tabs,
               const SizedBox(height: 8),
-              Align(alignment: Alignment.centerRight, child: currencyControl),
+              Align(alignment: Alignment.centerRight, child: currency),
             ],
           );
         }
@@ -674,7 +683,7 @@ class _Header extends StatelessWidget {
           height: 42,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [tabs, currencyControl],
+            children: [tabs, currency],
           ),
         );
       },
@@ -812,7 +821,7 @@ class _PerformanceSection extends StatefulWidget {
   final VoidCallback onHidePressed;
   final VoidCallback onFolderPressed;
   final ValueChanged<PerformanceRange> onRangeSelected;
-  final VoidCallback onUnlock;
+  final VoidCallback? onUnlock;
   final VoidCallback onRefresh;
   final ValueChanged<PortfolioTopPerformerDto> onTopPerformerPressed;
   final VoidCallback onViewAllTopPerformers;

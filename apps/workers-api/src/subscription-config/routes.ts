@@ -1,3 +1,5 @@
+import { loadPlayDisplayCatalog, playConfigScope, playProductAdmission } from "../google-play/display-catalog";
+import { PlayError } from "../google-play/publisher";
 import { approvedAppleProducts } from "../entitlements/apple-product-policy";
 import { writeProductAdmission } from "./product-admission";
 import { Hono } from "hono";
@@ -20,11 +22,14 @@ const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 const CONFIG_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const MAX_BODY_BYTES = 256 * 1024;
 
-type Dependencies = { loadCatalog?: CatalogLoader };
+type Dependencies = { loadCatalog?: CatalogLoader; googlePlay?: boolean };
 
 export function createSubscriptionConfigAdminRoutes(dependencies: Dependencies = {}): Hono<AdminBindings> {
   const routes = new Hono<AdminBindings>();
-  const loadCatalog = dependencies.loadCatalog ?? createAppleCatalogLoader();
+  const google = dependencies.googlePlay === true;
+  const loadCatalog = dependencies.loadCatalog ?? (google ? loadPlayDisplayCatalog : createAppleCatalogLoader());
+  const scopeOf = google ? playConfigScope : subscriptionScope;
+  const readAdmission = google ? playProductAdmission : productAdmission;
   // Child wildcard middleware must not change unrelated /admin endpoints.
   for (const path of ["/subscription-products", "/subscription-products/*", "/subscription-configs", "/subscription-configs/*", "/subscription-config-mutations/*"]) {
     routes.use(path, async (c, next) => {
@@ -38,18 +43,18 @@ export function createSubscriptionConfigAdminRoutes(dependencies: Dependencies =
   routes.onError((error, c) => send(c, unavailable(error)));
 
   routes.get("/subscription-products", async (c) => {
-    subscriptionScope(c.env);
+    scopeOf(c.env);
     const type = c.req.query("type");
     if (type !== "subscription" && type !== "non_consumable") return send(c, errorOutcome("VALIDATION_ERROR", "Choose a product type.", 422));
     const catalog = await loadCatalog(c.env, new Set([type]));
-    const admission = await productAdmission(c.env, catalog.products);
-    return c.json({ success: true, data: { ...catalog, scope: subscriptionScope(c.env), environment: c.env.APP_ENVIRONMENT, can_approve: c.get("admin").role === "super_admin", products: catalog.products.map((product, i) => ({
+    const admission = await readAdmission(c.env, catalog.products);
+    return c.json({ success: true, data: { ...catalog, scope: scopeOf(c.env), environment: c.env.APP_ENVIRONMENT, can_approve: c.get("admin").role === "super_admin", products: catalog.products.map((product, i) => ({
       ...product, admission: { admitted: admission[i].admitted, reasons: admission[i].reasons, singular_event_name: admission[i].singular_event_name },
     })) } });
   });
   routes.post("/subscription-products/admit", async (c) => {
     if (c.get("admin").role !== "super_admin") return send(c, errorOutcome("FORBIDDEN", "Only a super administrator can admit products.", 403));
-    const scope = subscriptionScope(c.env);
+    const scope = scopeOf(c.env);
     let input: unknown;
     try { input = await c.req.json(); } catch { return send(c, errorOutcome("VALIDATION_ERROR", "Invalid JSON.", 422)); }
     if (!isRecord(input) || typeof input.request_id !== "string" || !REQUEST_ID.test(input.request_id)) {
@@ -65,7 +70,7 @@ export function createSubscriptionConfigAdminRoutes(dependencies: Dependencies =
     const type = input.product_type;
     const eventName = typeof input.singular_event_name === "string" ? input.singular_event_name : "";
     if (input.expected_scope !== scope) failure = errorOutcome("ADMISSION_SCOPE_CONFLICT", "The selected environment or App changed. Reload the catalog.", 409);
-    else if (typeof input.product_id !== "string" || input.product_id.length > 200 ||
+    else if (typeof input.product_id !== "string" || input.product_id.length > (google ? 278 : 200) ||
         !["subscription", "non_consumable"].includes(type as string) ||
         input.acknowledge_legacy_restore_limit !== true) {
       failure = errorOutcome("VALIDATION_ERROR", "Product, revenue mapping and explicit legacy restore acknowledgement are required.", 422);
@@ -78,12 +83,12 @@ export function createSubscriptionConfigAdminRoutes(dependencies: Dependencies =
         if (!product) failure = errorOutcome("VALIDATION_ERROR", "Product is not in this App's approved catalog scope.", 422);
       } catch (error) { failure = unavailable(error); }
     }
-    return send(c, await writeProductAdmission(c.env, scope, adminId, requestId, hash, product, eventName, failure));
+    return send(c, await writeProductAdmission(c.env, scope, adminId, requestId, hash, product, eventName, failure, google));
   });
   routes.get("/subscription-configs", async (c) => c.json({ success: true,
-    data: await readConfigList(c.env.DB, subscriptionScope(c.env)) }));
+    data: await readConfigList(c.env.DB, scopeOf(c.env)) }));
   routes.get("/subscription-configs/:id", async (c) => {
-    const row = await readConfig(c.env.DB, subscriptionScope(c.env), c.req.param("id"));
+    const row = await readConfig(c.env.DB, scopeOf(c.env), c.req.param("id"));
     if (!row) return send(c, errorOutcome("CONFIG_NOT_FOUND", "Configuration not found.", 404));
     const { scope: _scope, ...data } = row;
     return c.json({ success: true, data });
@@ -91,7 +96,7 @@ export function createSubscriptionConfigAdminRoutes(dependencies: Dependencies =
   routes.get("/subscription-config-mutations/:request_id", async (c) => {
     const requestId = c.req.param("request_id");
     if (!REQUEST_ID.test(requestId)) return send(c, errorOutcome("VALIDATION_ERROR", "Invalid request ID.", 422));
-    const row = await readMutation(c.env.DB, subscriptionScope(c.env), requestId.toLowerCase());
+    const row = await readMutation(c.env.DB, scopeOf(c.env), requestId.toLowerCase());
     if (!row) return c.json({ success: true, data: { request_id: requestId.toLowerCase(), status: "unknown" } });
     if (row.admin_id !== c.get("admin").admin_id) return send(c, errorOutcome("FORBIDDEN", "Operation belongs to another administrator.", 403));
     const outcome = replayOutcome(row, row.admin_id);
@@ -101,7 +106,7 @@ export function createSubscriptionConfigAdminRoutes(dependencies: Dependencies =
   });
 
   const save = async (c: Context<AdminBindings>, kind: "create" | "save" | "activate") => {
-    const scope = subscriptionScope(c.env);
+    const scope = scopeOf(c.env);
     let input: unknown;
     try { input = await c.req.json(); } catch { return send(c, errorOutcome("VALIDATION_ERROR", "Invalid JSON.", 422)); }
     if (!isRecord(input) || typeof input.request_id !== "string" || !REQUEST_ID.test(input.request_id)) {
@@ -136,13 +141,13 @@ export function createSubscriptionConfigAdminRoutes(dependencies: Dependencies =
         if (!row || row.page_type !== target) failure = errorOutcome("CONFIG_NOT_FOUND", "Configuration not found for this page type.", 404);
         else if (row.revision !== command.expected_config_revision) failure = errorOutcome("CONFIG_CONFLICT", "Configuration changed. Reload it before activation.", 409);
         else {
-          const parsed = parseDisplayConfig(row.body);
+          const parsed = parseDisplayConfig(row.body, google ? 278 : 255);
           if (!parsed.config) failure = errorOutcome("VALIDATION_ERROR", "Stored configuration is invalid.", 422, parsed.issues);
           command.config = parsed.config;
         }
       }
     } else {
-      const parsed = parseDisplayConfig(input.config);
+      const parsed = parseDisplayConfig(input.config, google ? 278 : 255);
       if (!parsed.config) failure = errorOutcome("VALIDATION_ERROR", "Configuration validation failed.", 422, parsed.issues);
       if (kind === "save") {
         if (!target || !CONFIG_ID.test(target) || !safeRevision(input.expected_revision, 1)) failure = invalid();
@@ -153,11 +158,11 @@ export function createSubscriptionConfigAdminRoutes(dependencies: Dependencies =
       try {
         const types = new Set<ProductType>(referencedProducts(command.config).map((p) => p.product_type));
         const catalog = await loadCatalog(c.env, types);
-        const issues = validateCatalogReferences(command.config, catalog);
-        if (issues.length) failure = errorOutcome("VALIDATION_ERROR", "Apple product references are invalid.", 422, issues);
+        const issues = validateCatalogReferences(command.config, catalog, google);
+        if (issues.length) failure = errorOutcome("VALIDATION_ERROR", "Store product references are invalid.", 422, issues);
       } catch (error) { failure = unavailable(error); }
     }
-    return send(c, await writeMutation(c.env, scope, adminId, requestId, hash, command, failure));
+    return send(c, await writeMutation(c.env, scope, adminId, requestId, hash, command, failure, google));
   };
   routes.post("/subscription-configs", (c) => save(c, "create"));
   routes.put("/subscription-configs/:id", (c) => save(c, "save"));
@@ -193,7 +198,7 @@ export function createSubscriptionDisplayRoutes(): Hono<{ Bindings: Env }> {
   return routes;
 }
 
-function publicConfig(id: string, revision: number, config: DisplayConfig) {
+export function publicConfig(id: string, revision: number, config: DisplayConfig) {
   const { name: _name, ...display } = config;
   return { ...display, config_id: id, revision,
     trial_toggle_text: config.trial_enabled ? config.trial_toggle_text : "",
@@ -201,6 +206,7 @@ function publicConfig(id: string, revision: number, config: DisplayConfig) {
 }
 function safeRevision(value: unknown, min: number): boolean { return Number.isSafeInteger(value) && (value as number) >= min; }
 function unavailable(error: unknown): Outcome {
+  if (error instanceof PlayError) return errorOutcome(error.code, error.message, error.status);
   if (error instanceof SubscriptionConfigError) return errorOutcome(error.code, error.message, error.status);
   console.error("subscription_config_unavailable");
   return errorOutcome("SUBSCRIPTION_CONFIG_UNAVAILABLE", "Subscription configuration is temporarily unavailable.", 503);

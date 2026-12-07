@@ -39,6 +39,10 @@ class SubscriptionDisplayController extends ChangeNotifier {
     required DisplayConfigLoader loadConfig,
     required DisplayProductLoader loadProducts,
     required TrialEligibilityLoader loadEligibility,
+    this.previewConfiguredSkus = false,
+    this.previousPlayConfig,
+    this.storeUnavailableMessage =
+        'Could not load plans from the App Store. Check your connection.',
     this.loadBudget = const Duration(seconds: 15),
     this.configBudget = const Duration(seconds: 3),
     this.retryDelays = const [
@@ -51,9 +55,12 @@ class SubscriptionDisplayController extends ChangeNotifier {
        _loadProducts = loadProducts,
        _loadEligibility = loadEligibility;
   final SubscriptionDisplayConfig fallback;
+  final SubscriptionDisplayConfig? previousPlayConfig;
   final DisplayConfigLoader _loadConfig;
   final DisplayProductLoader _loadProducts;
   final TrialEligibilityLoader _loadEligibility;
+  final String storeUnavailableMessage;
+  final bool previewConfiguredSkus;
   final Duration loadBudget, configBudget;
   final List<Duration> retryDelays;
   final Duration offlineRetryDelay;
@@ -74,26 +81,24 @@ class SubscriptionDisplayController extends ChangeNotifier {
   int _cycle = 0;
   Timer? _closeTimer, _offlineRetryTimer;
 
-  bool get closeAvailable =>
-      config != null && _entered.elapsed >= _closeDelay;
+  bool get closeAvailable => config != null && _entered.elapsed >= _closeDelay;
   bool get usesRemoteConfiguration => config != null && !_usedFallback;
   bool get _supportsOfflineFallback =>
       fallback.isLocalFallback &&
-      fallback.skus.length == 3 &&
+      fallback.skus.isNotEmpty &&
       fallback.skus.every(
         (sku) => sku.offlinePrice != null && sku.offlineFullPrice != null,
       );
   bool get showOfflineFallback =>
       _offlinePreviewActive &&
-      identical(config, fallback) &&
-      _supportsOfflineFallback &&
+      ((identical(config, fallback) && _supportsOfflineFallback) || previewConfiguredSkus) &&
       availableSkus.isEmpty &&
       !_hasShownProducts;
-  List<SubscriptionDisplaySku> get availableSkus =>
-      config?.skus
-          .where((sku) => products[sku.productId]?.type == sku.type)
-          .toList(growable: false) ??
-      const [];
+  List<SubscriptionDisplaySku> get availableSkus {
+    final matches = config?.skus.where((sku) => products[sku.productId]?.type == sku.type);
+    if (matches == null) return const [];
+    return (previewConfiguredSkus ? matches.take(3) : matches).toList(growable: false);
+  }
   SubscriptionDisplaySku? get selectedSku {
     for (final sku in config?.skus ?? <SubscriptionDisplaySku>[]) {
       if (sku.productId == selectedId) return sku;
@@ -128,6 +133,8 @@ class SubscriptionDisplayController extends ChangeNotifier {
     if (product == null || (!linked && product.type != sku.type)) return null;
     final copy = product.useNeutralCopy
         ? const SubscriptionCopy(name: 'Premium')
+        : config!.isLocalFallback && product.product.store == SubscriptionStore.googlePlay
+        ? SubscriptionCopy(name: product.product.title)
         : linked
         ? sku.trial!.copy
         : sku.copy;
@@ -160,7 +167,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     );
   }
 
-  Future<void> load() async {
+  Future<void> load({bool refreshConfig = false}) async {
     if (_disposed || isVerifying) return;
     _offlineRetryTimer?.cancel();
     final cycle = ++_cycle;
@@ -171,7 +178,42 @@ class SubscriptionDisplayController extends ChangeNotifier {
     errorMessage = null;
     _notify();
     try {
-      if (config == null) {
+      if (previewConfiguredSkus) {
+        var candidate = config ?? previousPlayConfig ?? fallback;
+        try {
+          candidate = await _loadConfig(fallback.pageType)
+                  .timeout(configBudget < remaining() ? configBudget : remaining()) ??
+              fallback;
+        } on Object {
+          // A failed refresh preserves the last confirmed placement. A confirmed disable returns null above.
+        }
+        if (!active()) return;
+        List<SubscriptionStoreProduct> quotes = const [];
+        if (remaining() > Duration.zero) {
+          try {
+            quotes = await _loadProducts(candidate.productIds).timeout(remaining());
+          } on Object {
+            // Keep the cards as a preview without a purchasable quote.
+          }
+        }
+        if (!active()) return;
+        config = candidate;
+        products = Map.unmodifiable({for (final product in quotes) product.id: product});
+        _usedFallback = identical(candidate, fallback);
+        final available = availableSkus;
+        _hasShownProducts = available.isNotEmpty;
+        _offlinePreviewActive = !_hasShownProducts;
+        final visible = _hasShownProducts ? available : candidate.skus;
+        if (visible.isNotEmpty) _selectAvailable(visible);
+        if (trialOn && (selectedSku == null || !_validTrial(selectedSku!))) {
+          trialOn = false;
+          _activeTrialSkuId = null;
+        }
+        if (!_hasShownProducts) errorMessage = storeUnavailableMessage;
+        _useConfig(candidate);
+        return;
+      }
+      if (config == null || refreshConfig) {
         SubscriptionDisplayConfig? remote;
         try {
           remote = await _loadConfig(
@@ -307,8 +349,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
           _useConfig(fallback);
         }
         products = const {};
-        errorMessage =
-            'Could not load plans from the App Store. Check your connection.';
+        errorMessage = storeUnavailableMessage;
       }
     } finally {
       if (active()) {

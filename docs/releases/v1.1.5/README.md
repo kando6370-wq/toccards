@@ -13,6 +13,22 @@ v1.1.4 已于 2026-11-26 原位归档。本版本承接自本日期起的新增�
 - App 向后兼容规则继续引用 v1.1.2 的[人员阅读版](../v1.1.2/05-delivery/app-backward-compatibility-plan.md)和[AI 执行版](../v1.1.2/03-data-api/app-backward-compatibility-ai-guide.md)。
 - Flutter UI 继续遵循 [v1.0.0 UI 设计系统](../v1.0.0/00-product/ui-design-system.md)及已经生效的增量合同。
 
+## 本期方案
+
+- Android [邮箱注册与登录](../v1.0.0/00-product/modules/auth.md)遇到已注册邮箱时，密码页仅提供登录和找回密码。新邮箱继续进入验证码注册流程。
+
+- [iOS 订阅实际调用链与 Android 对齐](01-flows/subscription-parity.md)涵盖启动、本地兜底、商品审批、购买和恢复。
+
+- [Android Google Play 订阅与上架方案](01-flows/google-play-subscription.md)（交易开放参数待产品及运营确认），含 App 与 Admin 离线交互原型、存量免费用户过渡、订单核算和 iOS 回归条件。
+
+- [Google Play 订阅配置内部包 1.0.8+221](05-delivery/google-play-internal-221.md)记录已发布的 Internal 版本、订阅入口及账号权限。
+
+- [Google Play beta 内测版 1.0.8+233](05-delivery/google-play-beta-internal-233.md)记录 Android 启动订阅与离线展示修复的内测发布。
+
+- [Google Play beta 内测版 1.0.8+234](05-delivery/google-play-beta-internal-234.md)记录 Profile 恢复购买入口、断网刷新和测试购买资格提示的内测发布。
+
+- 客户端、服务端与后台的本地实现、默认开关、双端回归和商业化验收见 [Google Play 订阅与对账](03-data-api/google-play.md)。
+
 ## 文档路由
 
 | 目录 | 记录范围 |

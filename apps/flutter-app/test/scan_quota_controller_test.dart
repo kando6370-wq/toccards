@@ -14,11 +14,16 @@ import 'package:kando_app/shared/platform/app_commercial_policy.dart';
 
 void main() {
   test(
-    'auth scope change resets quota state before the next account refresh',
+    'switching accounts resets scan quota and discards the previous account unlimited response',
     () async {
+      final api = _DelayedQuotaApi();
       final container = ProviderContainer(
         overrides: [
           authControllerProvider.overrideWith(_SwitchingAuthController.new),
+          appCommercialPolicyProvider.overrideWithValue(
+            const AppCommercialPolicy(isAndroidFreeLaunch: true),
+          ),
+          scanApiClientProvider.overrideWithValue(api),
         ],
       );
       addTearDown(container.dispose);
@@ -34,12 +39,25 @@ void main() {
         ),
       );
 
+      final oldRefresh = quota.refresh();
       final auth =
           container.read(authControllerProvider.notifier)
               as _SwitchingAuthController;
       auth.switchSession(_quotaSessionB);
       await Future<void>.delayed(Duration.zero);
 
+      container.read(scanQuotaControllerProvider);
+      api.quota.complete(
+        const ScanQuotaDto(
+          access: ScanQuotaAccess.premium,
+          limit: 10,
+          reserved: 0,
+          consumed: 10,
+          remaining: 0,
+          unlimited: true,
+        ),
+      );
+      expect(await oldRefresh, isFalse);
       final reset = container.read(scanQuotaControllerProvider);
       expect(reset.isLoading, isTrue);
       expect(reset.remainingScans, 10);
@@ -348,7 +366,7 @@ const _quotaSessionA = AuthSession(
   accessToken: 'quota-a-access',
   refreshToken: 'quota-a-refresh',
   userId: 'quota-a',
-  platform: AppPlatform.ios,
+  platform: AppPlatform.android,
   dataSpaceId: 'quota-a-space',
 );
 

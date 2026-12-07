@@ -3,12 +3,11 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:go_router/go_router.dart';
 import 'package:kando_app/shared/ui/kando_style.dart';
 
 import 'subscription_controller.dart';
 import 'subscription_entitlement_cache.dart';
-import '../../shared/platform/app_commercial_policy.dart';
+import 'subscription_navigation.dart';
 
 class PremiumPageHeader extends StatelessWidget {
   const PremiumPageHeader({
@@ -22,23 +21,33 @@ class PremiumPageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final heading = Text(
+      title,
+      key: Key('$source-premium-page-title'),
+      style: const TextStyle(
+        color: KandoColors.text,
+        fontFamily: 'Fraunces',
+        fontSize: 24,
+        fontWeight: FontWeight.w600,
+        height: 32 / 24,
+      ),
+    );
     return SizedBox(
       key: Key('$source-premium-page-header'),
       height: 32,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            title,
-            key: Key('$source-premium-page-title'),
-            style: const TextStyle(
-              color: KandoColors.text,
-              fontFamily: 'Fraunces',
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              height: 32 / 24,
-            ),
-          ),
+          if (Theme.of(context).platform == TargetPlatform.android)
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: heading,
+              ),
+            )
+          else
+            heading,
           PremiumTopEntry(source: source, label: 'PRO'),
         ],
       ),
@@ -54,7 +63,7 @@ class PremiumTopEntry extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!ref.watch(appCommercialPolicyProvider).usesAppleSubscription) {
+    if (!ref.watch(subscriptionPageEntryVisibleProvider)) {
       return const SizedBox.shrink();
     }
     final premiumState = ref.watch(
@@ -65,7 +74,7 @@ class PremiumTopEntry extends ConsumerWidget {
     }
 
     void onPressed() {
-      context.push(
+      context.openSubscriptionPaywall(
         subscriptionPageLocation(
           source: source,
           entrySource: 'top_subscription_entry',

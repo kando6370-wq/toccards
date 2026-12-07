@@ -166,6 +166,27 @@ describe("subscription display contract", () => {
     expect(validateCatalogReferences(config, catalog)).toHaveLength(1);
   });
 
+  it("validates Play trial references by subscription and base plan even without Apple group metadata", () => {
+    const config = displayFixture(), catalog = catalogFixture();
+    const [sku] = config.skus;
+    config.skus = [sku];
+    const base = "cards/weekly/";
+    const free = base + "welcome";
+    const item = (product_id: string, has_free_trial = false) => ({ ...catalog.products[0], product_id, has_free_trial,
+      state: "ACTIVE", subscription_group_id: null, group_level: null });
+    catalog.products = [item(base), item(free, true), item(base + "discount"), item("cards/yearly/welcome", true), item("other/weekly/welcome", true)];
+    sku.product_id = base;
+    sku.trial!.product_id = free;
+    expect(validateCatalogReferences(config, catalog, true)).toEqual([]);
+    for (const invalid of [base + "discount", "cards/yearly/welcome", "other/weekly/welcome", base + "removed"]) {
+      sku.trial!.product_id = invalid;
+      expect(validateCatalogReferences(config, catalog, true)).toMatchObject([{ path: "skus.0.trial.product_id" }]);
+    }
+    sku.trial!.product_id = free;
+    sku.product_id = base + "discount";
+    expect(validateCatalogReferences(config, catalog, true)).toMatchObject([{ path: "skus.0.trial.product_id" }]);
+  });
+
   it("accepts independent trial products and excludes Lifetime from trial or weekly substitution", () => {
     const config = displayFixture();
     config.trial_enabled = false;
