@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:kando_app/shared/ui/kando_style.dart';
 
+import 'google_play_controller.dart';
 import 'subscription_controller.dart';
 import 'subscription_entitlement_cache.dart';
 import 'subscription_navigation.dart';
@@ -63,9 +64,11 @@ class PremiumTopEntry extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!ref.watch(subscriptionPageEntryVisibleProvider)) {
-      return const SizedBox.shrink();
-    }
+    final showEntry =
+        ref.watch(subscriptionPageEntryVisibleProvider) ||
+        (source == 'profile' &&
+            ref.watch(playPolicyProvider).current?.sales == true);
+    if (!showEntry) return const SizedBox.shrink();
     final premiumState = ref.watch(
       subscriptionControllerProvider.select((state) => state.premiumState),
     );

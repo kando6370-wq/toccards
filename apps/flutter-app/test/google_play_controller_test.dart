@@ -39,19 +39,22 @@ import 'support/home_fixture_asset_bundle.dart';
 import 'support/in_memory_auth_storage.dart';
 import 'support/mock_home_repository.dart';
 
-AuthSession _user(String id) => AuthSession(
-  ownerType: OwnerType.user,
-  platform: AppPlatform.android,
-  userId: id,
-  dataSpaceId: id,
-  accessToken: id,
-  refreshToken: 'refresh-$id',
-);
+AuthSession _session(String id, [OwnerType ownerType = OwnerType.user]) =>
+    AuthSession(
+      ownerType: ownerType,
+      platform: AppPlatform.android,
+      anonymousId: ownerType == OwnerType.anonymous ? id : null,
+      userId: ownerType == OwnerType.user ? id : null,
+      dataSpaceId: id,
+      accessToken: id,
+      refreshToken: 'refresh-$id',
+    );
 
 class _Auth extends AuthController {
   @override
-  AuthState build() => AuthState.ready(session: _user('first'));
-  void use(String id) => state = AuthState.ready(session: _user(id));
+  AuthState build() => AuthState.ready(session: _session('first'));
+  void use(String id, [OwnerType ownerType = OwnerType.user]) =>
+      state = AuthState.ready(session: _session(id, ownerType));
   @override
   Future<void> retryStartup() async {} // Refreshing Profile keeps the same signed-in owner.
 }
@@ -81,25 +84,27 @@ class _Billing extends InAppPurchasePlatform {
       productId: productId,
       productType: ProductType.subs,
       title: 'Premium',
-      subscriptionOfferDetails: storeOffers ?? [
-        for (final basePlan in basePlans)
-          SubscriptionOfferDetailsWrapper(
-            basePlanId: basePlan,
-            offerId: offer,
-            offerIdToken: 'token-$basePlan-$micros',
-            offerTags: [],
-            pricingPhases: [
-              PricingPhaseWrapper(
-                billingCycleCount: 0,
-                billingPeriod: periods[basePlan] ?? 'P1M',
-                formattedPrice: (micros / 1000000).toStringAsFixed(2),
-                priceAmountMicros: micros,
-                priceCurrencyCode: 'USD',
-                recurrenceMode: RecurrenceMode.infiniteRecurring,
+      subscriptionOfferDetails:
+          storeOffers ??
+          [
+            for (final basePlan in basePlans)
+              SubscriptionOfferDetailsWrapper(
+                basePlanId: basePlan,
+                offerId: offer,
+                offerIdToken: 'token-$basePlan-$micros',
+                offerTags: [],
+                pricingPhases: [
+                  PricingPhaseWrapper(
+                    billingCycleCount: 0,
+                    billingPeriod: periods[basePlan] ?? 'P1M',
+                    formattedPrice: (micros / 1000000).toStringAsFixed(2),
+                    priceAmountMicros: micros,
+                    priceCurrencyCode: 'USD',
+                    recurrenceMode: RecurrenceMode.infiniteRecurring,
+                  ),
+                ],
               ),
-            ],
-          ),
-      ],
+          ],
     );
     return ProductDetailsResponse(
       productDetails: GooglePlayProductDetails.fromProductDetails(details),
@@ -144,11 +149,16 @@ class _Server implements HttpClientAdapter {
     final who = options.headers['Authorization'];
     Object? data;
     if (options.path == '/entitlements/google/play') {
-      if (policyDenial != null) return ResponseBody.fromString('', policyDenial!);
+      if (policyDenial != null)
+        return ResponseBody.fromString('', policyDenial!);
       if (policyUnavailable) return ResponseBody.fromString('', 503);
       if (who == 'Bearer second') await secondOwner.future;
       data = {
-        'access_policy': legacyFree ? 'legacy_free' : metered ? 'metered' : 'free_launch',
+        'access_policy': legacyFree
+            ? 'legacy_free'
+            : metered
+            ? 'metered'
+            : 'free_launch',
         'sales_available': sales,
         'verified_build': verifiedBuild,
         'account_ref': 'owner-ref',
@@ -184,18 +194,19 @@ class _Server implements HttpClientAdapter {
         'products': admitted,
         'config': !published
             ? null
-            : editorConfig ?? {
-                'title': 'Premium',
-                'plans': [
+            : editorConfig ??
                   {
-                    'product_id': 'premium',
-                    'base_plan_id': 'monthly',
-                    'offer_id': 'welcome',
-                    'label': 'Monthly',
-                    'is_default': true,
+                    'title': 'Premium',
+                    'plans': [
+                      {
+                        'product_id': 'premium',
+                        'base_plan_id': 'monthly',
+                        'offer_id': 'welcome',
+                        'label': 'Monthly',
+                        'is_default': true,
+                      },
+                    ],
                   },
-                ],
-              },
       };
     } else if (options.path.endsWith('/verify')) {
       verifications++;
@@ -204,9 +215,14 @@ class _Server implements HttpClientAdapter {
       expect(options.headers['Idempotency-Key'], isNotEmpty);
       if (verifyDenial != null) {
         return ResponseBody.fromString(
-          jsonEncode({'success': false, 'error': {'code': verifyDenial}}),
+          jsonEncode({
+            'success': false,
+            'error': {'code': verifyDenial},
+          }),
           403,
-          headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
         );
       }
       premium = true;
@@ -437,82 +453,128 @@ void main() {
     }
   }
   for (final sheet in [false, true]) {
-    testWidgets('unconfigured Play placement sells only its weekly and yearly defaults: sheet=$sheet', (tester) async {
-      server.pagePublished = server.modalPublished = false;
-      server.admitted.add({'product_id': 'premium', 'base_plan_id': 'monthly', 'offer_id': 'welcome'});
-      billing.productId = 'cardai.dev';
-      billing.offer = null;
-      billing.basePlans = ['cardai-dev-weekly-auto', 'cardai-dev-weekly-auto-v2', 'cardai-dev-yearly-auto-v2'];
-      billing.periods.addAll({'cardai-dev-weekly-auto-v2': 'P1W', 'cardai-dev-yearly-auto-v2': 'P1Y'});
-      final router = await openRoute(tester);
-      router.go(sheet ? '/subscription?presentation=sheet' : '/subscription');
-      await tester.pumpAndSettle();
-      expect(billing.queried.last, {'cardai.dev'});
-      expect(find.text('Weekly'), findsOneWidget);
-      expect(find.text('Yearly'), findsOneWidget);
-      expect(find.text('Lifetime'), findsNothing);
-      final checkout = find.byKey(const Key('subscription-purchase-button'));
-      await tester.ensureVisible(checkout);
-      expect(tester.widget<FilledButton>(checkout).onPressed, isNotNull);
-      await tester.tap(checkout);
-      for (var i = 0; i < 10 && billing.launched == null; i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      expect(billing.launched?.productDetails.id, 'cardai.dev');
-      expect(billing.launched?.offerToken, 'token-cardai-dev-yearly-auto-v2-${billing.micros}');
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+    testWidgets(
+      'unconfigured Play placement sells only its weekly and yearly defaults: sheet=$sheet',
+      (tester) async {
+        server.pagePublished = server.modalPublished = false;
+        server.admitted.add({
+          'product_id': 'premium',
+          'base_plan_id': 'monthly',
+          'offer_id': 'welcome',
+        });
+        billing.productId = 'cardai.dev';
+        billing.offer = null;
+        billing.basePlans = [
+          'cardai-dev-weekly-auto',
+          'cardai-dev-weekly-auto-v2',
+          'cardai-dev-yearly-auto-v2',
+        ];
+        billing.periods.addAll({
+          'cardai-dev-weekly-auto-v2': 'P1W',
+          'cardai-dev-yearly-auto-v2': 'P1Y',
+        });
+        final router = await openRoute(tester);
+        router.go(sheet ? '/subscription?presentation=sheet' : '/subscription');
+        await tester.pumpAndSettle();
+        expect(billing.queried.last, {'cardai.dev'});
+        expect(find.text('Weekly'), findsOneWidget);
+        expect(find.text('Yearly'), findsOneWidget);
+        expect(find.text('Lifetime'), findsNothing);
+        final checkout = find.byKey(const Key('subscription-purchase-button'));
+        await tester.ensureVisible(checkout);
+        expect(tester.widget<FilledButton>(checkout).onPressed, isNotNull);
+        await tester.tap(checkout);
+        for (var i = 0; i < 10 && billing.launched == null; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(billing.launched?.productDetails.id, 'cardai.dev');
+        expect(
+          billing.launched?.offerToken,
+          'token-cardai-dev-yearly-auto-v2-${billing.micros}',
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
   }
 
-  test('prod and dev defaults use their own subscription and offerless base plans', () {
-    for (final (env, product, bases) in [
-      (AppEnvironment.production, 'cardai.pro', ['cardai-weekly', 'cardai-yearly']),
-      (AppEnvironment.test, 'cardai.dev', ['cardai-dev-weekly-auto-v2', 'cardai-dev-yearly-auto-v2']),
-    ]) {
-      final plans = (playFallbackConfig(env)['plans'] as List).cast<Map>();
-      expect(plans.map((p) => [p['product_id'],p['base_plan_id'],p['offer_id']]),
-          [for (final base in bases) [product,base,'']]);
-    }
-  });
+  test(
+    'prod and dev defaults use their own subscription and offerless base plans',
+    () {
+      for (final (env, product, bases) in [
+        (
+          AppEnvironment.production,
+          'cardai.pro',
+          ['cardai-weekly', 'cardai-yearly'],
+        ),
+        (
+          AppEnvironment.test,
+          'cardai.dev',
+          ['cardai-dev-weekly-auto-v2', 'cardai-dev-yearly-auto-v2'],
+        ),
+      ]) {
+        final plans = (playFallbackConfig(env)['plans'] as List).cast<Map>();
+        expect(
+          plans.map((p) => [p['product_id'], p['base_plan_id'], p['offer_id']]),
+          [
+            for (final base in bases) [product, base, ''],
+          ],
+        );
+      }
+    },
+  );
 
-  testWidgets('dev fallback discloses the real monthly period before checkout and rechecks a changed quote', (tester) async {
-    server.pagePublished = false;
-    billing.productId = 'cardai.dev';
-    billing.offer = null;
-    billing.basePlans = ['cardai-dev-weekly-auto-v2', 'cardai-dev-yearly-auto-v2'];
-    await openRoute(tester, '/subscription');
-    expect(find.text('Monthly'), findsNWidgets(2));
-    expect(find.text('Weekly'), findsNothing);
-    expect(find.textContaining('every 1 month'), findsWidgets);
-    final play = container.read(playPolicyProvider.notifier);
-    await tester.runAsync(() async {
-      final selected = (await play.choices(SubscriptionPageType.page)).choices.last;
-      billing.periods['cardai-dev-yearly-auto-v2'] = 'P1Y';
-      expect(await play.buy(SubscriptionPageType.page, selected), isFalse);
-    });
-    expect(billing.launched, isNull);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  testWidgets(
+    'dev fallback discloses the real monthly period before checkout and rechecks a changed quote',
+    (tester) async {
+      server.pagePublished = false;
+      billing.productId = 'cardai.dev';
+      billing.offer = null;
+      billing.basePlans = [
+        'cardai-dev-weekly-auto-v2',
+        'cardai-dev-yearly-auto-v2',
+      ];
+      await openRoute(tester, '/subscription');
+      expect(find.text('Monthly'), findsNWidgets(2));
+      expect(find.text('Weekly'), findsNothing);
+      expect(find.textContaining('every 1 month'), findsWidgets);
+      final play = container.read(playPolicyProvider.notifier);
+      await tester.runAsync(() async {
+        final selected = (await play.choices(
+          SubscriptionPageType.page,
+        )).choices.last;
+        billing.periods['cardai-dev-yearly-auto-v2'] = 'P1Y';
+        expect(await play.buy(SubscriptionPageType.page, selected), isFalse);
+      });
+      expect(billing.launched, isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
-  testWidgets('retry replaces an unavailable published Page when the operator disables it', (tester) async {
-    billing.productId = 'cardai.dev';
-    billing.offer = null;
-    billing.basePlans = ['cardai-dev-weekly-auto-v2'];
-    billing.periods['cardai-dev-weekly-auto-v2'] = 'P1W';
-    await openRoute(tester, '/subscription');
-    expect(find.text('Monthly'), findsOneWidget);
-    expect(find.text('Price unavailable'), findsOneWidget);
-    expect(find.text('Weekly'), findsNothing);
-    final button = find.byKey(const Key('subscription-purchase-button'));
-    expect(tester.widget<FilledButton>(button).onPressed, isNull);
-    server.pagePublished = false;
-    final retry = find.byKey(const Key('subscription-products-retry'));
-    await tester.ensureVisible(retry);
-    await tester.tap(retry);
-    await tester.pumpAndSettle();
-    expect(find.text('Weekly'), findsOneWidget);
-    expect(find.text('Monthly'), findsNothing);
-    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
-    expect(billing.launched, isNull);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  testWidgets(
+    'retry replaces an unavailable published Page when the operator disables it',
+    (tester) async {
+      billing.productId = 'cardai.dev';
+      billing.offer = null;
+      billing.basePlans = ['cardai-dev-weekly-auto-v2'];
+      billing.periods['cardai-dev-weekly-auto-v2'] = 'P1W';
+      await openRoute(tester, '/subscription');
+      expect(find.text('Monthly'), findsOneWidget);
+      expect(find.text('Price unavailable'), findsOneWidget);
+      expect(find.text('Weekly'), findsNothing);
+      final button = find.byKey(const Key('subscription-purchase-button'));
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      server.pagePublished = false;
+      final retry = find.byKey(const Key('subscription-products-retry'));
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(find.text('Weekly'), findsOneWidget);
+      expect(find.text('Monthly'), findsNothing);
+      expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+      expect(billing.launched, isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'an unavailable Play service still leaves a closable full paywall with Restore and a retry',
@@ -535,7 +597,9 @@ void main() {
   );
 
   for (final sheet in [false, true]) {
-    final location = sheet ? '/subscription?presentation=sheet' : '/subscription';
+    final location = sheet
+        ? '/subscription?presentation=sheet'
+        : '/subscription';
     testWidgets(
       'Android paywall explains blocked checkout after SKU selection: sheet=$sheet',
       (tester) async {
@@ -620,7 +684,9 @@ void main() {
         isNull,
       );
       final weekly = find.byKey(
-        const Key('subscription-offline-product-cardai.dev/cardai-dev-weekly-auto-v2/'),
+        const Key(
+          'subscription-offline-product-cardai.dev/cardai-dev-weekly-auto-v2/',
+        ),
       );
       await tester.ensureVisible(weekly);
       await tester.tap(weekly);
@@ -811,7 +877,10 @@ void main() {
       (container.read(authControllerProvider.notifier) as _Auth).use('second');
       expect(container.read(subscriptionPageEntryVisibleProvider), isFalse);
       server.secondOwner.complete();
-      expect(await container.read(page.future), playFallbackConfig(AppEnvironment.test));
+      expect(
+        await container.read(page.future),
+        playFallbackConfig(AppEnvironment.test),
+      );
       expect(container.read(subscriptionPageEntryVisibleProvider), isTrue);
     },
   );
@@ -955,103 +1024,205 @@ void main() {
       expect(billing.launched?.applicationUserName, 'owner-ref');
     },
   );
-  test('a verified test purchase outside the test space explains enrollment on purchase and restore', () async {
-    final play = await controller();
-    server.verifyDenial = 'GOOGLE_PLAY_TEST_SPACE_REQUIRED';
-    final result = play.events.first;
-    billing.events.add([purchase(PurchaseStatus.purchased)]);
-    final message = await result;
-    expect(message, contains('test account'));
-    expect(message, isNot(contains('syncing')));
-    owned = [purchase(PurchaseStatus.restored)];
-    expect(await play.restore(), message);
-    expect(container.read(playPolicyProvider).current?.premium, isFalse);
-    server.verifyDenial = null;
-    expect(await play.restore(), 'Premium is active');
-    expect(billing.launched, isNull);
-  });
+  for (final ownerType in OwnerType.values) {
+    test(
+      'a ${ownerType.name} session gets Premium only after Play verification on purchase and Restore',
+      () async {
+        (container.read(authControllerProvider.notifier) as _Auth).use(
+          'first',
+          ownerType,
+        );
+        final play = await controller();
+        const placement = SubscriptionPageType.page;
+        final choice = (await play.choices(placement)).choices.single;
+        expect(await play.buy(placement, choice), isTrue);
+        expect(billing.launched?.applicationUserName, 'owner-ref');
+        expect(container.read(playPolicyProvider).current?.premium, isFalse);
+
+        final confirmed = play.events.first;
+        billing.events.add([purchase(PurchaseStatus.purchased)]);
+        expect(await confirmed, 'Premium is active');
+        expect(container.read(playPolicyProvider).current?.premium, isTrue);
+        owned = [purchase(PurchaseStatus.restored)];
+        expect(await play.restore(), 'Premium is active');
+        expect(server.verifications, 2);
+      },
+    );
+  }
+  test(
+    'a purchase bound to another account grants no access on purchase or restore',
+    () async {
+      final play = await controller();
+      server.verifyDenial = 'GOOGLE_PLAY_OWNER_CONFLICT';
+      final result = play.events.first;
+      billing.events.add([purchase(PurchaseStatus.purchased)]);
+      expect(await result, contains('syncing'));
+      owned = [purchase(PurchaseStatus.restored)];
+      expect(
+        await play.restore(),
+        contains('cannot be restored to this account'),
+      );
+      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+      server.verifyDenial = null;
+      expect(await play.restore(), 'Premium is active');
+      expect(billing.launched, isNull);
+    },
+  );
 
   for (final placement in SubscriptionPageType.values) {
-    test('a transient catalog error keeps the published $placement cards across refresh and reopen', () async {
-      await controller();
-      final factory = container.read(playSubscriptionDisplayFactoryProvider);
-      final display = factory(placement);
-      addTearDown(display.dispose);
-      await display.load();
-      expect(display.selectedCard?.copy.name, 'Monthly');
-      final snapshots = <List<String>>[];
-      display.addListener(() => snapshots.add([
-        for (final sku in display.config?.skus ?? <SubscriptionDisplaySku>[]) sku.copy.name,
-      ]));
-      server.unavailablePlacement = placement.name;
-      await display.load(refreshConfig: true);
-      expect(snapshots, everyElement(['Monthly']));
-      expect(display.selectedCard?.copy.name, 'Monthly');
-      final reopened = factory(placement);
-      addTearDown(reopened.dispose);
-      await reopened.load();
-      expect(reopened.selectedCard?.copy.name, 'Monthly');
-      billing.basePlans = [];
-      await reopened.load(refreshConfig: true);
-      expect(reopened.showOfflineFallback, isTrue);
-      expect(reopened.selectedSku?.copy.name, 'Monthly');
-      expect(reopened.canPurchase, isFalse);
-      server.unavailablePlacement = null;
-      server.pagePublished = server.modalPublished = false;
-      await reopened.load(refreshConfig: true);
-      expect(reopened.config?.isLocalFallback, isTrue);
-      expect(reopened.selectedSku?.copy.name, 'Yearly');
-    });
+    test(
+      'a transient catalog error keeps the published $placement cards across refresh and reopen',
+      () async {
+        await controller();
+        final factory = container.read(playSubscriptionDisplayFactoryProvider);
+        final display = factory(placement);
+        addTearDown(display.dispose);
+        await display.load();
+        expect(display.selectedCard?.copy.name, 'Monthly');
+        final snapshots = <List<String>>[];
+        display.addListener(
+          () => snapshots.add([
+            for (final sku
+                in display.config?.skus ?? <SubscriptionDisplaySku>[])
+              sku.copy.name,
+          ]),
+        );
+        server.unavailablePlacement = placement.name;
+        await display.load(refreshConfig: true);
+        expect(snapshots, everyElement(['Monthly']));
+        expect(display.selectedCard?.copy.name, 'Monthly');
+        final reopened = factory(placement);
+        addTearDown(reopened.dispose);
+        await reopened.load();
+        expect(reopened.selectedCard?.copy.name, 'Monthly');
+        billing.basePlans = [];
+        await reopened.load(refreshConfig: true);
+        expect(reopened.showOfflineFallback, isTrue);
+        expect(reopened.selectedSku?.copy.name, 'Monthly');
+        expect(reopened.canPurchase, isFalse);
+        server.unavailablePlacement = null;
+        server.pagePublished = server.modalPublished = false;
+        await reopened.load(refreshConfig: true);
+        expect(reopened.config?.isLocalFallback, isTrue);
+        expect(reopened.selectedSku?.copy.name, 'Yearly');
+      },
+    );
   }
 
-  test('Android commits a placement change together with its quotes and ignores the late response', () async {
-    await controller();
-    final display = container.read(playSubscriptionDisplayFactoryProvider)(SubscriptionPageType.page);
-    addTearDown(display.dispose);
-    await display.load();
-    final hold = billing.holdNextQuote = Completer<void>();
-    server.pagePublished = false;
-    final stale = display.load(refreshConfig: true);
-    await pumpEventQueue();
-    expect(billing.holdNextQuote, isNull);
-    expect(display.selectedCard?.copy.name, 'Monthly');
-    server.pagePublished = true;
-    await display.load(refreshConfig: true);
-    hold.complete();
-    await stale;
-    expect(display.selectedCard?.copy.name, 'Monthly');
-    expect(display.config?.isLocalFallback, isFalse);
-  });
+  test(
+    'Android commits a placement change together with its quotes and ignores the late response',
+    () async {
+      await controller();
+      final display = container.read(playSubscriptionDisplayFactoryProvider)(
+        SubscriptionPageType.page,
+      );
+      addTearDown(display.dispose);
+      await display.load();
+      final hold = billing.holdNextQuote = Completer<void>();
+      server.pagePublished = false;
+      final stale = display.load(refreshConfig: true);
+      await pumpEventQueue();
+      expect(billing.holdNextQuote, isNull);
+      expect(display.selectedCard?.copy.name, 'Monthly');
+      server.pagePublished = true;
+      await display.load(refreshConfig: true);
+      hold.complete();
+      await stale;
+      expect(display.selectedCard?.copy.name, 'Monthly');
+      expect(display.config?.isLocalFallback, isFalse);
+    },
+  );
 
-  test('a cached Android Page cannot seed another placement or another account', () async {
-    await controller();
-    final first = container.read(playSubscriptionDisplayFactoryProvider);
-    final page = first(SubscriptionPageType.page);
-    addTearDown(page.dispose);
-    await page.load();
-    expect(page.selectedCard?.copy.name, 'Monthly');
-    server.unavailablePlacement = 'modal';
-    final modal = first(SubscriptionPageType.modal);
-    addTearDown(modal.dispose);
-    await modal.load();
-    expect(modal.config?.isLocalFallback, isTrue);
-    (container.read(authControllerProvider.notifier) as _Auth).use('second');
-    server.secondOwner.complete();
-    await container.read(playPolicyProvider.future);
-    server.unavailablePlacement = 'page';
-    final other = container.read(playSubscriptionDisplayFactoryProvider)(SubscriptionPageType.page);
-    addTearDown(other.dispose);
-    await other.load();
-    expect(other.config?.isLocalFallback, isTrue);
-    expect(other.config?.skus.map((s) => s.copy.name), ['Weekly', 'Yearly']);
-  });
+  test(
+    'a cached Android Page cannot seed another placement or another account',
+    () async {
+      await controller();
+      final first = container.read(playSubscriptionDisplayFactoryProvider);
+      final page = first(SubscriptionPageType.page);
+      addTearDown(page.dispose);
+      await page.load();
+      expect(page.selectedCard?.copy.name, 'Monthly');
+      server.unavailablePlacement = 'modal';
+      final modal = first(SubscriptionPageType.modal);
+      addTearDown(modal.dispose);
+      await modal.load();
+      expect(modal.config?.isLocalFallback, isTrue);
+      (container.read(authControllerProvider.notifier) as _Auth).use('second');
+      server.secondOwner.complete();
+      await container.read(playPolicyProvider.future);
+      server.unavailablePlacement = 'page';
+      final other = container.read(playSubscriptionDisplayFactoryProvider)(
+        SubscriptionPageType.page,
+      );
+      addTearDown(other.dispose);
+      await other.load();
+      expect(other.config?.isLocalFallback, isTrue);
+      expect(other.config?.skus.map((s) => s.copy.name), ['Weekly', 'Yearly']);
+    },
+  );
+
+  for (final ownerType in OwnerType.values) {
+    testWidgets(
+      'legacy $ownerType can subscribe voluntarily from Profile and restore without losing free features',
+      (tester) async {
+        (container.read(authControllerProvider.notifier) as _Auth).use(
+          'first',
+          ownerType,
+        );
+        server.legacyFree = true;
+        server.verifiedBuild = 235;
+        final router = await openRoute(tester);
+        expect(
+          container
+              .read(subscriptionAccessPolicyProvider)
+              .hasFreePremiumFeatures,
+          isTrue,
+        );
+        expect(find.byKey(const Key('profile-upgrade-banner')), findsNothing);
+        expect(find.text('Restore'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('profile-premium-top-entry')));
+        await tester.pumpAndSettle();
+        expect(find.text('Monthly'), findsOneWidget);
+        expect(
+          find.textContaining('Your existing free features stay available'),
+          findsOneWidget,
+        );
+        final checkout = find.byKey(const Key('subscription-purchase-button'));
+        await tester.ensureVisible(checkout);
+        await tester.tap(checkout);
+        for (var i = 0; i < 10 && billing.launched == null; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(billing.launched?.applicationUserName, 'owner-ref');
+        expect(container.read(playPolicyProvider).current?.premium, isFalse);
+        billing.events.add([purchase(PurchaseStatus.purchased)]);
+        await tester.pumpAndSettle();
+        expect(container.read(playPolicyProvider).current?.premium, isTrue);
+        router.go('/profile');
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('profile-premium-top-entry')),
+          findsNothing,
+        );
+        owned = [purchase(PurchaseStatus.restored)];
+        await tester.tap(find.text('Restore'));
+        await tester.pumpAndSettle();
+        expect(find.text('Premium restored'), findsOneWidget);
+        expect(server.verifications, 2);
+        await tester.pump(const Duration(seconds: 3));
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+  }
 
   testWidgets(
     'Android Profile keeps Restore as the only subscription row for Premium users',
     (tester) async {
       server.premium = true;
       await openRoute(tester);
-      final labels = tester.widgetList<Text>(find.byType(Text)).map((text) => text.data);
+      final labels = tester
+          .widgetList<Text>(find.byType(Text))
+          .map((text) => text.data);
       expect(
         labels
             .skipWhile((label) => label != 'SUBSCRIBE')
@@ -1070,17 +1241,20 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
-  testWidgets('manual Android restore shows the test enrollment action once on the paywall', (tester) async {
-    await openRoute(tester, '/subscription');
-    owned = [purchase(PurchaseStatus.restored)];
-    server.verifyDenial = 'GOOGLE_PLAY_TEST_SPACE_REQUIRED';
-    await tester.tap(find.text('Restore'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('enable this test account'), findsOneWidget);
-    expect(find.text('Restore failed'), findsNothing);
-    await tester.pump(const Duration(seconds: 5));
-    expect(container.read(playPolicyProvider).current?.premium, isFalse);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  testWidgets(
+    'manual Android restore reports a rejected purchase once on the paywall',
+    (tester) async {
+      await openRoute(tester, '/subscription');
+      owned = [purchase(PurchaseStatus.restored)];
+      server.verifyDenial = 'GOOGLE_PLAY_OWNER_CONFLICT';
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(find.text('Restore failed'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   test(
     'pending payments stay free and an Android restore grants only the verified owner',

@@ -22,17 +22,6 @@ import 'subscription_entitlement_cache.dart';
 import 'subscription_revenue_reporter.dart';
 import 'subscription_singular_events.dart';
 
-const playTestSpaceRequiredMessage =
-    'Test purchase received. Ask your administrator to enable this test account, then tap Restore.';
-
-bool _testSpaceRequired(Object error) =>
-    error is DioException &&
-    error.response?.statusCode == 403 &&
-    (switch (error.response?.data) {
-      {'error': {'code': 'GOOGLE_PLAY_TEST_SPACE_REQUIRED'}} => true,
-      _ => false,
-    });
-
 class PlayPolicy {
   const PlayPolicy({
     this.metered,
@@ -104,7 +93,9 @@ Map<String, dynamic> playFallbackConfig(AppEnvironment environment) {
       for (final period in ['weekly', 'yearly'])
         {
           'product_id': prod ? 'cardai.pro' : 'cardai.dev',
-          'base_plan_id': prod ? 'cardai-$period' : 'cardai-dev-$period-auto-v2',
+          'base_plan_id': prod
+              ? 'cardai-$period'
+              : 'cardai-dev-$period-auto-v2',
           'offer_id': '',
           'label': period == 'weekly' ? 'Weekly' : 'Yearly',
           'is_default': period == 'yearly',
@@ -235,7 +226,7 @@ final playDisplayConfigProvider =
     ) async {
       final policy = await ref.watch(playPolicyProvider.future);
       if (!ref.mounted ||
-          policy.legacyFree ||
+          (policy.legacyFree && !policy.sales) ||
           policy.premium ||
           policy.package == null) {
         return null;
@@ -346,12 +337,10 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
                 if (result != null && generation == _generation) {
                   _events.add(result);
                 }
-              } catch (error) {
+              } catch (_) {
                 if (generation == _generation) {
                   _events.add(
-                    _testSpaceRequired(error)
-                        ? playTestSpaceRequiredMessage
-                        : 'Purchase is syncing. You can retry from Profile.',
+                    'Purchase is syncing. You can retry from Profile.',
                   );
                 }
               }
@@ -616,7 +605,8 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
             (offer.offerId ?? '') == plan['offer_id'] &&
             offer.offerIdToken.isNotEmpty &&
             offer.pricingPhases.isNotEmpty &&
-            offer.pricingPhases.last.recurrenceMode == RecurrenceMode.infiniteRecurring &&
+            offer.pricingPhases.last.recurrenceMode ==
+                RecurrenceMode.infiniteRecurring &&
             offer.installmentPlanDetails == null) {
           choices.add(
             PlayChoice(
@@ -735,7 +725,6 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
           'No subscription found. Check your Play and app accounts.';
     } catch (e) {
       if (silent) return 'Sync pending';
-      if (_testSpaceRequired(e)) return playTestSpaceRequiredMessage;
       if (e is DioException && e.response?.statusCode == 403) {
         return 'This purchase cannot be restored to this account. Contact support.';
       }

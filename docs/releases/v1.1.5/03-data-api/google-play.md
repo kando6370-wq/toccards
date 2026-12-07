@@ -2,7 +2,9 @@
 
 安装证明使用 Play Integrity 已核实的包名、签名、构建号和时间。首次游客会话写入 PostgreSQL，邮箱注册、登录和 Google 登录从当前安装的可信会话承接证明。已有会话可在 `POST /api/v1/entitlements/google/installation` 提交绑定当前会话的新证明。旧版请求仍使用原认证格式。Linux dev 的安装证明豁免仅用于认证，计费构建身份需要真实 Play 证明。
 
-`0019_google_play_subscriptions.sql` 为业务环境和 Google package 创建独立的配置、存量资格、购买、订单、通知和审计存储。先在相应环境迁移，再发布调用这些表的服务。回退应用版本时保留表和已入账事实。`GOOGLE_PLAY_PACKAGE_NAME` 与 `APP_ENVIRONMENT` 共同确定 scope。批准存量截止时间和首个计费构建后，通过参数化的 `google_play_prepare_rollout(scope, cutoff, first_build)` 一次性快照该环境的 Android 空间。`metering_enabled` 控制新版额度，`sales_enabled` 控制新售，默认均关闭。新额度只统计预留时记录了本批次的免费扫描。测试交易要求空间已登记在对应 scope 的 `google_play_test_space`。
+`0019_google_play_subscriptions.sql` 为业务环境和 Google package 创建独立的配置、存量资格、购买、订单、通知和审计存储。先在相应环境迁移，再发布调用这些表的服务。回退应用版本时保留表和已入账事实。`GOOGLE_PLAY_PACKAGE_NAME` 与 `APP_ENVIRONMENT` 共同确定 scope。批准存量截止时间和首个计费构建后，通过参数化的 `google_play_prepare_rollout(scope, cutoff, first_build)` 一次性快照该环境的 Android 空间。`metering_enabled` 控制新版额度，`sales_enabled` 控制新售，默认均关闭。新额度只统计预留时记录了本批次的免费扫描。新售取决于计费和新售开关、当前会话的可信构建号，以及是否已有有效购买。`legacy_free` 只决定免费能力，符合新售条件的存量游客及注册账号也能主动购买。Android 游客及注册账号通过 Google 验单后，符合商品、账号归属和有效期条件的测试购买可以直接获得 Premium。订单按 Google 返回的 `test` 或 `live` 分类，正式收入归因只使用正式交易。
+
+迁移 `0024_drop_google_play_test_space.sql` 删除旧测试名单。发布时先备份并切换到已移除名单查询的 API，再执行该迁移。kd201 的自动部署先执行随包迁移，连续提供服务时分两次发布，先更新 API，再发布删表迁移。回滚到仍依赖名单的 API 时，先从备份恢复名单表及原登记记录。此前因名单受阻的订单可在原账号点 Restore，按 Google 当前返回的购买状态重新验单。
 
 服务端使用独立的 `GOOGLE_PLAY_PUBLISHER_EMAIL` 和 `GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY` 请求 Publisher API。`GOOGLE_PLAY_TOKEN_HASH_KEY` 使用 32 字节随机密钥的无填充 base64url，作为稳定索引密钥保存。`GOOGLE_PLAY_ENCRYPTION_KEYS` 以逗号分隔 `keyId:base64url`，首项用于写入，旧项用于回查历史密文。轮换加密密钥时保留旧项，索引密钥变更需先迁移历史映射。应用和后台均通过服务端访问商店。
 
@@ -18,7 +20,7 @@ Google Play 回读 `com.kando.kandoApp.beta` 的 `cardai.dev`，`cardai-dev-week
 
 Page、Modal 各自优先采用已启用的配置。无配置时仅使用对应环境的两个无优惠基础方案，付款前复核当前账号、本位置的方案和全部价格阶段。服务端对兜底方案精确匹配环境、包名、商品、基础方案及空优惠 ID。旧方案和单独优惠依原商品准入规则验单与恢复。收入事件仍依赖商品绑定。
 
-在 kd201，开启开发安装豁免的 beta 侧载包可测试免费皇冠、Performance 锁定、一个自定义收藏夹和相机／相册共用的 10 次成功扫描。测试标志仅用于对新版侧载会话施加限制。已登记的存量用户继续使用原资格。真实结算需要可信 Play 构建及已启用的新售和计费开关，测试交易还需已登记的账号空间。2026-12-02 回查时，rollout、测试空间与可信构建均为空，Play Integrity 包名、证书与服务账号尚待配置。
+在 kd201，开启开发安装豁免的 beta 侧载包可测试免费皇冠、Performance 锁定、一个自定义收藏夹和相机／相册共用的 10 次成功扫描。测试标志仅用于对新版侧载会话施加限制。已登记的存量用户继续使用原资格。真实结算需要可信 Play 构建及已启用的新售和计费开关。2026-12-02 回查时，rollout、测试空间与可信构建均为空，Play Integrity 包名、证书与服务账号尚待配置。
 
 ### 后台查询通知
 
@@ -179,6 +181,13 @@ kd201 已部署 `dev@67edaff0` 的 Google Play 试用关联修复。发布清单
 - 首页皇冠可见时，360 dp 默认字号的旧布局把货币按钮推到了第二行，两个控件的中心相差 50 dp。Flutter 修复在这个宽度收紧货币按钮内边距，保留完整标签、皇冠、币种符号和下拉入口。新增回归覆盖 320、360、393 dp 和放大字号，首页及 Play 相关 120 项测试和静态分析通过。该修复仍在本地开发分支，小米实机复验待进行。
 - 北京时间 16:00 只读核对 kd201。`development:google_play:com.kando.kandoApp.beta` 的「订阅大弹窗」已启用 `Test订阅大弹窗`，版本 1。「订阅页」的生效版本为 0，首页皇冠打开全屏页时显示周、年基础方案。要更改全屏页，在 dev 后台选择 Google Play，新增「订阅页」配置，保存后在列表启用，再重新打开皇冠。当时 231 有 2 个已验证会话，该包的新售批次和测试账号空间均为 0。
 - 用归档的 `1.0.8+231` AAB 和 `bundletool 1.18.3` 按 ARM64、中文、640 dpi、API 35 的示例配置生成 4 个 APK，文件合计 68,998,323 字节。`get-size total` 估算压缩下载为 40,596,451 字节，与测试人员看到的 69 MB 和 40.43 MB 相符。该估算使用本地设备规格样本。
+
+### 测试购买与存量免费账号（2026-12-07）
+
+- `kd201` 的 `dev@20298965` 仍使用旧测试名单。只读核对时计费与新售已开启，最低可信构建为 231。存量快照有 35 个游客、1 个注册账号。10 笔购买记录均为 `test / EXPIRED`，已有的 16 条订单均归属于游客。
+- 本地先用旧购买策略复现，存量游客和注册账号在可信构建上的 `can_purchase=false`、`account_ref=null`，Profile 没有恢复入口。调整后，存量用户保留原扫描额度与首页行为，可以从 Profile 的 PRO 查看真实报价，使用 Restore 恢复本人尚有效的订阅。游客升级注册后由同一购买归属记录承接权益。
+- 用 Node 22.23.4 运行 Workers 的 Google Play、权益、扫描、订单汇总与订阅配置专项通过 291 项。Flutter 3.47.9 的 Play 控制器、免费策略、皇冠入口、恢复 UI 和登录/Profile 回归通过 259 项。Workers 类型检查、依赖方向检查及 Flutter 静态分析通过。验单和商店报价使用测试响应。
+- 审查了按环境、包名和构建校验新售、按账号绑定的验单、`test/live` 分账，以及旧 API 的迁移顺序。真机需从 Play 安装对应内测版，用游客和注册账号依次完成独立购买并在 Admin 回读订单。kd201 的 Pub/Sub Topic、推送订阅、受众和服务账号邮箱均待配置，实时续订与撤销通知待实测。
 
 ### kd201 内测包开启新购（2026-12-03）
 
