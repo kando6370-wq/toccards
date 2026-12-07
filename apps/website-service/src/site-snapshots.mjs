@@ -1,3 +1,4 @@
+import { changeWindow, finitePercent } from './price-changes.mjs';
 export const snapshotKey='website:market-snapshot:v1';
 export const snapshotSchema=1;
 export const refreshJobKey='website:refresh-job:v3';
@@ -31,8 +32,7 @@ export function createLeaderAccumulator(items,kind,limit=100){
 function candidate(row){
  const amount=Number(row.amount_micros);
  if(!Number.isSafeInteger(amount)||amount<=0)throw new Error('Invalid ranking amount.');
- const gain=row.change_7d_percent===null?null:Number(row.change_7d_percent);
- if(gain!==null&&!Number.isFinite(gain))throw new Error('Invalid ranking change.');
+ const gain=finitePercent(row.change_7d_percent);
  return {...row,amount,gain};
 }
 export async function refreshWebsiteSnapshot(cache,read,connectionString,now=Date.now(),workMs=38000){
@@ -76,7 +76,7 @@ export async function refreshWebsiteSnapshot(cache,read,connectionString,now=Dat
       }
       if(!row.series_id)continue;
       const leader=candidate(row);
-      if(row.change_30d_percent!=null)leader.gain=Number(row.change_30d_percent);
+      leader.gain=finitePercent(row.change_30d_percent)??leader.gain;
       trackerBoards.highest.add(leader);
       if(leader.gain>0)trackerBoards.gainers.add(leader);
       if(leader.gain<0)trackerBoards.losers.add(leader);
@@ -90,12 +90,17 @@ export async function refreshWebsiteSnapshot(cache,read,connectionString,now=Dat
       const cards=await store.hydrateRanking(board.rows,meta);
       rankings[kind]=cards.map(card=>{
        const monthly=card.reference.change30dPercent,weekly=card.price_change_7d_percent;
-       return {...card,trackerChangePercent:monthly??weekly,trackerChangeWindow:monthly!=null?'30d':weekly!=null?'7d':null};
+       return {...card,trackerChangePercent:monthly??weekly,trackerChangeWindow:(monthly??weekly)==null?null:changeWindow(card.price_as_of,monthly!=null?card.reference.baseline30dOn:card.baseline_7d_on)};
       });
      }
      const tracker={rankings,defaultCardId:job.defaultCardId};
-     tracker.defaultView=await store.tracker(new URLSearchParams(),{...meta,trackerSnapshot:tracker});
-     delete tracker.defaultView.rankings;
+     try{
+      tracker.defaultView=await store.tracker(new URLSearchParams(),{...meta,trackerSnapshot:tracker});
+      delete tracker.defaultView.rankings;
+     }catch{
+      console.warn(JSON.stringify({event:'website_tracker_default_unavailable',cardRef:job.defaultCardId}));
+      tracker.defaultView={status:'unavailable',card:null,raw:null,psa10:null};
+     }
      const snapshot={schemaVersion:snapshotSchema,generatedAt:new Date(now).toISOString(),scanStartedAt:job.startedAt,catalogVersion:meta.catalogVersion,anchorDate:meta.anchorDate,directorySnapshot:false,counts:job.counts,boards,tracker};
      job.phase='complete';return {snapshot};
     }

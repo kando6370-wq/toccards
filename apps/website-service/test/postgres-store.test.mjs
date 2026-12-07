@@ -41,6 +41,7 @@ test('tracker rankings use bounded SQL, strict directions, and per-row change wi
     (700,1,'no-baseline','market','007','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true);
    INSERT INTO price_current_snapshot(batch_id,series_id,observed_on,amount_micros,change_7d_percent,change_30d_percent)
     VALUES(10,400,'2026-11-06',5000000,-5,-5),(10,500,'2026-11-06',6000000,7,10),(10,600,'2026-11-06',7000000,-2,NULL),(10,700,'2026-11-06',8000000,NULL,NULL);`);
+  await db.exec("UPDATE price_current_snapshot SET baseline_30d_on='2026-10-07' WHERE series_id=500; UPDATE price_current_snapshot SET baseline_7d_on='2026-10-30' WHERE series_id=600");
   // A priced card sorts first, but its preferred raw series has no chart history.
   await db.exec("UPDATE cards_all SET product_id='000' WHERE product_id='002'; UPDATE price_series SET card_ref='000' WHERE card_ref='002'");
   const saved=new Map();
@@ -64,6 +65,72 @@ test('tracker rankings use bounded SQL, strict directions, and per-row change wi
   assert.match(queries[1],/s.card_ref=\$1/);
   assert.match(queries[2],/h.series_id IN/);
  } finally { await db.exec('ROLLBACK'); }
+});
+
+async function refreshFixture(){
+ const saved=new Map();
+ const kv={get:async key=>saved.get(key)??null,put:async(key,value)=>saved.set(key,JSON.parse(value))};
+ const result=await refreshWebsiteSnapshot(kv,async(_,run)=>run(store),'fixture');
+ assert.equal(result.updated,true);
+ return saved.get(snapshotKey);
+}
+
+test('a default card with over 200 published contexts updates both price and tracker boards',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec(`INSERT INTO price_series(series_id,source_id,source_record_id,metric_code,card_ref,currency_code,grader_code,is_active)
+   SELECT 1000+i,1,'extra-'||i,'market','001','USD','RAW',true FROM generate_series(1,201) i;
+   INSERT INTO price_current_snapshot(batch_id,series_id,observed_on,amount_micros)
+   SELECT 10,1000+i,'2026-11-06',1000000 FROM generate_series(1,201) i;
+   UPDATE price_current_snapshot SET baseline_7d_on='2026-10-30',baseline_7d_amount_micros=100000000 WHERE series_id=100;
+   UPDATE price_current_snapshot SET amount_micros=5000000,change_7d_percent=-5 WHERE series_id=200`);
+  const {boards,tracker}=await refreshFixture();
+  for(const board of [boards.gainers,boards.highest])assert.equal(board.items[0].publicCardId,'001');
+  assert.equal(tracker.defaultCardId,'001');
+  assert.deepEqual(tracker.defaultView.card.references.map(r=>r.seriesId).sort(),['100','102']);
+  assert.equal(tracker.defaultView.raw.seriesId,'100');
+  assert.equal(tracker.defaultView.psa10.seriesId,'102');
+  assert.ok(tracker.defaultView.raw.history.length>1);
+  assert.equal(tracker.rankings.gainers[0].publicCardId,'001');
+  assert.equal(tracker.rankings.losers[0].publicCardId,'002');
+  assert.equal(tracker.rankings.highest[0].publicCardId,'001');
+ }finally{await db.exec('ROLLBACK')}
+});
+
+test('tracker reports the actual two-day span and leaves its monthly metric unavailable',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec("UPDATE price_current_snapshot SET change_30d_percent=23.45,baseline_30d_on='2026-11-04' WHERE series_id=100");
+  const {tracker}=await refreshFixture();
+  assert.equal(tracker.rankings.gainers[0].trackerChangePercent,23.45);
+  assert.equal(tracker.rankings.gainers[0].trackerChangeWindow,'2d');
+  assert.equal(tracker.defaultView.raw.change30dPercent,null);
+ }finally{await db.exec('ROLLBACK')}
+});
+
+test('non-finite published changes stay null and a priced card remains on highest boards',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec("UPDATE price_current_snapshot SET change_30d_percent='Infinity',change_7d_percent='NaN' WHERE series_id IN (100,101)");
+  const {boards,tracker}=await refreshFixture();
+  assert.equal(boards.highest.items[0].price_change_7d_percent,null);
+  assert.equal(tracker.rankings.highest[0].trackerChangePercent,null);
+  assert.equal(tracker.rankings.highest[0].trackerChangeWindow,null);
+  assert.equal(tracker.defaultView.raw.change30dPercent,null);
+  assert.equal(tracker.rankings.gainers.length,0);
+  assert.equal(tracker.rankings.losers.length,0);
+ }finally{await db.exec('ROLLBACK')}
+});
+
+test('bad history on the default card leaves the published boards available',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec(`UPDATE price_history_month SET points='[{"d":"2026-11-05","a":"bad"}]' WHERE series_id=100 AND month_start='2026-11-01'`);
+  const {boards,tracker}=await refreshFixture();
+  assert.equal(boards.highest.items[0].publicCardId,'001');
+  assert.equal(tracker.rankings.gainers[0].publicCardId,'001');
+  assert.equal(tracker.defaultView.status,'unavailable');
+ }finally{await db.exec('ROLLBACK')}
 });
 
 test('single-card prices use the existing active-card partial index at catalog scale',async()=>{

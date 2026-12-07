@@ -1,3 +1,4 @@
+import { changeWindow, finitePercent } from './price-changes.mjs';
 import { createHash } from 'node:crypto';
 import { cards as reviewCards, sets as reviewSets } from '@kando/website-content';
 import homeFeatured from '@kando/website-content/home-featured' with {type:'json'};
@@ -30,12 +31,12 @@ const activePrice = `s.is_active AND s.currency_code='USD'`;
 const catalogColumns = `c.product_id,c.game_id,c.game,c.set_id,c.set_name,c.set_code,c.number,c.name,c.rarity,c.product_type_name,c.updated_at`;
 function priceContext(p) {
  if (!p?.series_id) return null;
- return { seriesId:p.series_id, source:p.source_code, sourceLabel:p.source_label, metric:p.metric_code, currency:'USD', language:p.language_name??p.language_code, finish:p.finish_name??p.finish_code, grader:p.grader_code, gradeMin:p.grade_min_x10===null?null:Number(p.grade_min_x10)/10, gradeMax:p.grade_max_x10===null?null:Number(p.grade_max_x10)/10, condition:p.condition_name??p.condition_code, amountMicros:p.amount_micros, amount:usd(p.amount_micros), priceAsOf:p.observed_on, baseline30dOn:p.baseline_30d_on??null, baseline30dAmount:usd(p.baseline_30d_amount_micros), change30dPercent:p.change_30d_percent===null||p.change_30d_percent===undefined?null:Number(p.change_30d_percent), status:'available', catalogVersion:`published-${p.batch_id}` };
+ return { seriesId:p.series_id, source:p.source_code, sourceLabel:p.source_label, metric:p.metric_code, currency:'USD', language:p.language_name??p.language_code, finish:p.finish_name??p.finish_code, grader:p.grader_code, gradeMin:p.grade_min_x10===null?null:Number(p.grade_min_x10)/10, gradeMax:p.grade_max_x10===null?null:Number(p.grade_max_x10)/10, condition:p.condition_name??p.condition_code, amountMicros:p.amount_micros, amount:usd(p.amount_micros), priceAsOf:p.observed_on, baseline30dOn:p.baseline_30d_on??null, baseline30dAmount:usd(p.baseline_30d_amount_micros), change30dPercent:finitePercent(p.change_30d_percent), status:'available', catalogVersion:`published-${p.batch_id}` };
 }
 function setId(row) { const existing=reviewCards.find(c=>c.set_name===row.set_name&&c.set_code===row.set_code&&c.game.toLowerCase()===String(row.game).toLowerCase()); return existing?.publicSetId??'db-'+row.set_id; }
 function cardRecord(row, games) {
  const game=games.find(g=>String(g.id)===String(row.game_id));const ref=priceContext(row);
- return { publicCardId:String(row.product_id),card_ref:String(row.product_id),name:row.name??String(row.product_id),game:row.game,gameSlug:game?.slug??`game-${row.game_id}`,sourceSetId:row.set_id,publicSetId:row.set_id?setId(row):null,set_name:row.set_name??'Set not listed',set_code:row.set_code??'',card_number:row.number??'',rarity:row.rarity,finish:ref?.finish??null,language:ref?.language??null,object_type:Number(row.game_id)>=50000?'sports':'tcg',image_url:`https://image.tcgcard.fun/cards/${encodeURIComponent(row.product_id)}.jpg`,price_usd:ref?.amount??null,price_as_of:ref?.priceAsOf??null,price_change_7d_percent:row.change_7d_percent===null||row.change_7d_percent===undefined?null:Number(row.change_7d_percent),reference:ref };
+ return { publicCardId:String(row.product_id),card_ref:String(row.product_id),name:row.name??String(row.product_id),game:row.game,gameSlug:game?.slug??`game-${row.game_id}`,sourceSetId:row.set_id,publicSetId:row.set_id?setId(row):null,set_name:row.set_name??'Set not listed',set_code:row.set_code??'',card_number:row.number??'',rarity:row.rarity,finish:ref?.finish??null,language:ref?.language??null,object_type:Number(row.game_id)>=50000?'sports':'tcg',image_url:`https://image.tcgcard.fun/cards/${encodeURIComponent(row.product_id)}.jpg`,price_usd:ref?.amount??null,price_as_of:ref?.priceAsOf??null,price_change_7d_percent:finitePercent(row.change_7d_percent),reference:ref };
 }
 export function createPostgresStore(query) {
  const getGames = async () => (await query(`SELECT game_id::text AS id,name FROM games WHERE load=1 AND btrim(coalesce(name,''))<>'' ORDER BY search_sort,game_id`,[])).map(r=>({...r,slug:slugFor(r),cardCount:null}));
@@ -76,9 +77,16 @@ export function createPostgresStore(query) {
   if(simple&&ctx.counts){if(set&&set!=='all'){const resolved=await resolveSet(set);total=ctx.counts.bySet[resolved.set_id]??null;}else if(game&&game!=='all'){const g=ctx.games.find(g=>g.slug===game||g.id===game);total=ctx.counts.byGame[g.id]??null;}else total=ctx.counts.total;}
   return {items:selected,returnedCount:selected.length,total,totalKind:total===null?'not-computed':'cached-scan',countedAt:ctx.countedAt??null,page,pageSize,hasMore,hasPrevious,nextPage:hasMore?page+1:null,nextCursor:sort==='featured'&&hasMore?selected.at(-1)?.publicCardId??null:null,previousCursor:sort==='featured'&&hasPrevious?selected[0]?.publicCardId??null:null};
  }
- async function getCard(id,params,ctx) {
+ async function getCard(id,params,ctx,trackerOnly=false) {
   const rows=await query(`SELECT ${catalogColumns} FROM cards_all c WHERE c.product_id=$1 AND EXISTS (SELECT 1 FROM games g WHERE g.game_id=c.game_id AND g.load=1) LIMIT 1`,[text(id)]);if(!rows[0])return null;
-  const prices=await query(`${published} SELECT ${priceColumns} ${priceFrom} WHERE ${activePrice} AND s.card_ref=$1 ORDER BY ${preferred} LIMIT 201`,[id]);if(prices.length>200)throw new Error('Price contexts exceed bounded selection.');
+  const cardPrices=`SELECT ${priceColumns} ${priceFrom} WHERE ${activePrice} AND s.card_ref=$1`;
+  const raw="upper(btrim(s.grader_code))='RAW'";
+  const psa10="upper(btrim(s.grader_code))='PSA' AND s.grade_min_x10=100 AND s.grade_max_x10=100";
+  const selection=trackerOnly
+   ? [raw,psa10].map(filter=>`(${cardPrices} AND ${filter} ORDER BY ${preferred} LIMIT 1)`).join(' UNION ALL ')
+   : `${cardPrices} ORDER BY ${preferred} LIMIT 201`;
+  const prices=await query(`${published} ${selection}`,[id]);
+  if(prices.length>200)throw new Error('Price contexts exceed bounded selection.');
   const requested=params.get('series');if(requested&&!/^\d+$/.test(requested))throw new CatalogInputError('Invalid series selection.');
   const selected=requested?prices.find(p=>p.series_id===requested):prices.find(p=>p.grader_code.trim().toUpperCase()==='RAW');
   if(requested&&!selected)throw new CatalogInputError('This price series is not published for this card.');
@@ -104,22 +112,23 @@ export function createPostgresStore(query) {
   if(!rankings)return {status:'unavailable',card:null,raw:null,psa10:null};
   let id=cardRef;
   if(!id&&!queryText)id=ctx.trackerSnapshot.defaultCardId;
-  let card=id?await getCard(id,new URLSearchParams(),ctx):null;
+  let card=id?await getCard(id,new URLSearchParams(),ctx,true):null;
   if(!card&&queryText){
    const result=await listCards(new URLSearchParams({q:queryText,pageSize:'1'}),ctx);
-   if(result.items.length)card=await getCard(result.items[0].publicCardId,new URLSearchParams(),ctx);
+   if(result.items.length)card=await getCard(result.items[0].publicCardId,new URLSearchParams(),ctx,true);
   }
   if(!card)return {status:'empty',card:null,raw:null,psa10:null,rankings:{gainers:[],losers:[],highest:[]}};
   const contexts=card.references;
   const raw=card.reference;
-  const psa10=contexts.find(row=>String(row.grader).toUpperCase()==='PSA'&&row.gradeMin===10&&row.gradeMax===10)??null;
+  const psa10=contexts.find(row=>String(row.grader).trim().toUpperCase()==='PSA'&&row.gradeMin===10&&row.gradeMax===10)??null;
   const end=raw?.priceAsOf??card.price_as_of??ctx.anchorDate;
   const start=shift(end,-(days-1));
   const ids=[raw?.seriesId,psa10?.seriesId].filter(Boolean);
   const history=ids.length?await query(`SELECT h.series_id::text AS series_id,h.points FROM price_history_month h JOIN price_series s ON s.series_id=h.series_id JOIN price_ingest_batch hb ON hb.batch_id=h.last_batch_id AND hb.source_id=s.source_id AND hb.status IN ('published','superseded') WHERE h.series_id IN (${ids.map((_,i)=>'$'+(i+1)).join(',')}) AND h.month_start BETWEEN date_trunc('month',$${ids.length+1}::date)::date AND date_trunc('month',$${ids.length+2}::date)::date AND EXISTS(SELECT 1 FROM current_price_pointer p JOIN price_ingest_batch b ON b.batch_id=p.batch_id AND b.scope_code=p.scope_code AND b.source_id=s.source_id AND b.status='published' WHERE p.scope_code=hb.scope_code AND p.scope_code LIKE 'current:%') ORDER BY h.month_start`,[...ids,start,end]):[];
   const bySeries=new Map();for(const row of history){const list=typeof row.points==='string'?JSON.parse(row.points):row.points;const points=bySeries.get(row.series_id)??new Map();for(const point of list??[]){const date=point.d??point.date;const price=point.a!==undefined?usd(point.a):point.price;if(/^\d{4}-\d{2}-\d{2}$/.test(date??'')&&Number.isFinite(Number(price))&&date>=start&&date<=end)points.set(date,{date,price:Number(price)});}bySeries.set(row.series_id,points);}
   const seriesFor=ref=>{if(!ref)return [];const points=bySeries.get(String(ref.seriesId))??new Map();if(ref.priceAsOf&&ref.amount!==null)points.set(ref.priceAsOf,{date:ref.priceAsOf,price:ref.amount});return [...points.values()].sort((a,b)=>a.date.localeCompare(b.date));};
-  return {status:'available',card,raw:raw?{...raw,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end,rankings};
+  const monthly=raw && changeWindow(raw.priceAsOf,raw.baseline30dOn)==='30d' ? raw.change30dPercent : null;
+  return {status:'available',card,raw:raw?{...raw,change30dPercent:monthly,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end,rankings};
  }
  async function listSets(params,ctx) {
   const page=number(params.get('page'),1,500),pageSize=number(params.get('pageSize'),24,48),q=text(params.get('q')),game=text(params.get('game'));
@@ -152,7 +161,7 @@ export function createPostgresStore(query) {
     WHERE h.series_id=fallback.series_id AND hb.source_id=fallback.source_id
     AND hb.scope_code=fallback.scope_code AND hb.status IN ('published','superseded')
     AND h.month_start BETWEEN date_trunc('month',fallback.observed_on-364)::date AND fallback.observed_on
-    AND EXISTS (SELECT 1 FROM jsonb_array_elements(h.points) p
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(h.points)='array' THEN h.points ELSE '[]'::jsonb END) p
      WHERE coalesce(p->>'d',p->>'date') BETWEEN (fallback.observed_on-364)::text AND (fallback.observed_on-1)::text
      AND coalesce(p->>'a',p->>'price') IS NOT NULL)
    ) ELSE false END AS has_history
@@ -176,7 +185,7 @@ export function createPostgresStore(query) {
   const ids=leaders.map(c=>c.series_id);
   const rows=await query(`${published} SELECT ${catalogColumns},${priceColumns},snap.baseline_7d_on::text AS comparison_date,snap.baseline_7d_amount_micros::text AS comparison_micros ${priceFrom} JOIN cards_all c ON c.product_id=s.card_ref WHERE ${activePrice} AND s.series_id IN(${ids.map((_,i)=>'$'+(i+1)+'::bigint').join(',')})`,ids);
   const byId=new Map(rows.map(r=>[r.series_id,r]));
-  return leaders.map((leader,i)=>{const row=byId.get(leader.series_id);if(!row)throw new Error('Ranking identity changed during refresh.');return {...cardRecord(row,ctx.games),rank:i+1,baseline_7d_price:usd(row.comparison_micros),baseline_7d_on:row.comparison_date,price_change_7d_percent:row.change_7d_percent===null?null:Number(row.change_7d_percent)};});
+  return leaders.map((leader,i)=>{const row=byId.get(leader.series_id);if(!row)throw new Error('Ranking identity changed during refresh.');return {...cardRecord(row,ctx.games),rank:i+1,baseline_7d_price:usd(row.comparison_micros),baseline_7d_on:row.comparison_date};});
  }
 
  async function pageData(params,ctx){

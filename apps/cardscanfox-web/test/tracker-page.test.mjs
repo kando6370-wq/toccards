@@ -87,3 +87,11 @@ test('empty and unavailable tracker responses stay noindex and do not leak revie
     assert.doesNotMatch(result.html,/\$145\.78|4\.9%|0\.0%/);
   }
 });
+
+test('published boards render when default card history is unavailable', () => {
+  const highest = {...card, trackerChangePercent: null};
+  const trackerData = {status: 'unavailable', card: null, rankings: {highest: [highest]}};
+  const html = createRenderer({liveSite: true, trackerData}).resolvePage(url()).html;
+  assert.match(html, /20 highest-priced Pokémon cards/);
+  assert.match(html, /<td>—<\/td><\/tr>/);
+});
