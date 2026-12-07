@@ -128,7 +128,7 @@ export function createPostgresStore(query) {
   const bySeries=new Map();for(const row of history){const list=typeof row.points==='string'?JSON.parse(row.points):row.points;const points=bySeries.get(row.series_id)??new Map();for(const point of list??[]){const date=point.d??point.date;const price=point.a!==undefined?usd(point.a):point.price;if(/^\d{4}-\d{2}-\d{2}$/.test(date??'')&&Number.isFinite(Number(price))&&date>=start&&date<=end)points.set(date,{date,price:Number(price)});}bySeries.set(row.series_id,points);}
   const seriesFor=ref=>{if(!ref)return [];const points=bySeries.get(String(ref.seriesId))??new Map();if(ref.priceAsOf&&ref.amount!==null)points.set(ref.priceAsOf,{date:ref.priceAsOf,price:ref.amount});return [...points.values()].sort((a,b)=>a.date.localeCompare(b.date));};
   const monthlyWindow=raw?changeWindow(raw.priceAsOf,raw.baseline30dOn):null;
-  const monthly=raw && raw.change30dPercent!==null && monthlyWindow && Number.parseInt(monthlyWindow,10)<=30 ? raw.change30dPercent : null;
+  const monthly=raw && raw.change30dPercent!==null && monthlyWindow && Number.parseInt(monthlyWindow,10)<=45 ? raw.change30dPercent : null;
   return {status:'available',card,raw:raw?{...raw,change30dPercent:monthly,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end,rankings};
  }
  async function listSets(params,ctx) {
@@ -174,33 +174,40 @@ export function createPostgresStore(query) {
     snap.baseline_7d_on::text AS baseline_7d_on,snap.baseline_7d_amount_micros::text AS baseline_7d_amount_micros,
     CASE
       WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
-       AND snap.observed_on - snap.baseline_30d_on BETWEEN 0 AND 30
-       AND snap.change_30d_percent IS NOT NULL THEN snap.change_30d_percent
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN snap.change_30d_percent
       WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
-       AND snap.observed_on - snap.baseline_7d_on BETWEEN 0 AND 30
-       AND snap.change_7d_percent IS NOT NULL THEN snap.change_7d_percent
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN snap.change_7d_percent
       ELSE NULL
     END AS tracker_change_percent,
     CASE
       WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
-       AND snap.observed_on - snap.baseline_30d_on BETWEEN 0 AND 30
-       AND snap.change_30d_percent IS NOT NULL THEN (snap.observed_on - snap.baseline_30d_on)::text || 'd'
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN (snap.observed_on - snap.baseline_30d_on)::text || 'd'
       WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
-       AND snap.observed_on - snap.baseline_7d_on BETWEEN 0 AND 30
-       AND snap.change_7d_percent IS NOT NULL THEN (snap.observed_on - snap.baseline_7d_on)::text || 'd'
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN (snap.observed_on - snap.baseline_7d_on)::text || 'd'
       ELSE NULL
     END AS tracker_change_window,
     CASE
       WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
-       AND snap.observed_on - snap.baseline_30d_on BETWEEN 0 AND 30
-       AND snap.change_30d_percent IS NOT NULL THEN '30d'
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN '30d'
       WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
-       AND snap.observed_on - snap.baseline_7d_on BETWEEN 0 AND 30
-       AND snap.change_7d_percent IS NOT NULL THEN '7d'
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN '7d'
       ELSE NULL
     END AS tracker_baseline_kind,
-    EXISTS (
-      SELECT 1 FROM price_history_month history
+    (
+      SELECT COUNT(DISTINCT coalesce(point->>'d',point->>'date')) >= 2
+      FROM price_history_month history
       JOIN price_ingest_batch history_batch ON history_batch.batch_id=history.last_batch_id
        AND history_batch.source_id=s.source_id AND history_batch.scope_code=pub.scope_code
        AND history_batch.status IN ('published','superseded')
@@ -208,6 +215,7 @@ export function createPostgresStore(query) {
       WHERE history.series_id=s.series_id
        AND history.month_start BETWEEN date_trunc('month',snap.observed_on-30)::date AND date_trunc('month',snap.observed_on)::date
        AND coalesce(point->>'d',point->>'date') BETWEEN (snap.observed_on-30)::text AND (snap.observed_on-1)::text
+       AND coalesce(point->>'a',point->>'price') IS NOT NULL
     ) AS has_board_history
    ${priceFrom} WHERE ${activePrice} AND s.card_ref=c.product_id AND upper(btrim(s.grader_code))='RAW'
     AND (s.condition_code='NM' OR s.condition_code IS NULL) AND snap.amount_micros>=1000000

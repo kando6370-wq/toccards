@@ -57,3 +57,21 @@ test('tracker resumes by card ID and keeps the exact 10/10/20 across a batch bou
  assert.deepEqual(rankings.losers.map(c=>c.trackerChangePercent),Array.from({length:10},(_,i)=>-124+i*2));
  assert.deepEqual(rankings.highest.map(c=>c.publicCardId),Array.from({length:20},(_,i)=>String(125-i)));
 });
+
+test('trackerChange filter rejects >500%, sub-$1, >30d gap, and single-point rows consistently in snapshot builder',async()=>{
+ const kv=cache();
+ const rows=[
+  {card_ref:'200',series_id:'200',observed_on:'2026-11-14',amount_micros:'350000000',baseline_7d_on:'2026-10-24',baseline_7d_amount_micros:'1000000',change_7d_percent:34900,tracker_change_percent:'34900',tracker_change_window:'21d',tracker_baseline_kind:'7d',has_board_history:true,default_series_id:200,has_history:true},
+  {card_ref:'201',series_id:'201',observed_on:'2026-11-14',amount_micros:'2000000',baseline_7d_on:'2026-10-30',baseline_7d_amount_micros:'500000',change_7d_percent:300,tracker_change_percent:'300',tracker_change_window:'15d',tracker_baseline_kind:'7d',has_board_history:true,default_series_id:201,has_history:true},
+  {card_ref:'202',series_id:'202',observed_on:'2026-11-14',amount_micros:'2000000',baseline_7d_on:'2026-10-10',baseline_7d_amount_micros:'1000000',change_7d_percent:100,tracker_change_percent:'100',tracker_change_window:'35d',tracker_baseline_kind:'7d',has_board_history:true,default_series_id:202,has_history:true},
+  {card_ref:'203',series_id:'203',observed_on:'2026-11-14',amount_micros:'2000000',baseline_7d_on:'2026-11-07',baseline_7d_amount_micros:'1000000',change_7d_percent:100,tracker_change_percent:'100',tracker_change_window:'7d',tracker_baseline_kind:'7d',has_board_history:false,default_series_id:203,has_history:true},
+  {card_ref:'204',series_id:'204',observed_on:'2026-11-14',amount_micros:'3000000',baseline_7d_on:'2026-11-07',baseline_7d_amount_micros:'1000000',change_7d_percent:200,tracker_change_percent:'200',tracker_change_window:'7d',tracker_baseline_kind:'7d',has_board_history:true,default_series_id:204,has_history:true}
+ ];
+ const store={...sampleStore,trackerChunk:async()=>rows,hydrateRanking:async leaders=>leaders.map(row=>({publicCardId:row.card_ref,reference:{seriesId:row.series_id,change30dPercent:null},price_change_7d_percent:Number(row.change_7d_percent)}))};
+ await refreshWebsiteSnapshot(kv,async(_,run)=>run(store),'fixture',now);
+ const {rankings,defaultCardId}=(await readWebsiteSnapshot(kv)).tracker;
+ assert.equal(defaultCardId,'204');
+ assert.deepEqual(rankings.gainers.map(c=>c.publicCardId),['204']);
+ assert.deepEqual(rankings.losers,[]);
+ assert.equal(rankings.highest.find(c=>c.publicCardId==='200')?.trackerChangePercent,null);
+});
