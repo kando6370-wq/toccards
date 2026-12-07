@@ -35,6 +35,20 @@ function candidate(row){
  const gain=finitePercent(row.change_7d_percent);
  return {...row,amount,gain};
 }
+const popularPokemon=/charizard|umbreon|pikachu|mew|rayquaza/i;
+function trackerChange(row){
+ if(row.tracker_change_percent===undefined&&row.has_board_history===undefined)return finitePercent(row.change_30d_percent)??finitePercent(row.change_7d_percent);
+ const amount=Number(row.amount_micros);
+ const baseline=Number(row.tracker_baseline_kind==='30d'?row.baseline_30d_amount_micros:row.baseline_7d_amount_micros);
+ const change=finitePercent(row.tracker_change_percent);
+ if(!Number.isSafeInteger(amount)||amount<1000000||!Number.isSafeInteger(baseline)||baseline<1000000||change===null||row.has_board_history!==true)return null;
+ return change;
+}
+function defaultScore(row){
+ const change=trackerChange(row);
+ if(change===null||row.default_series_id==null||(row.has_board_history===undefined&&row.has_history!==true))return null;
+ return (popularPokemon.test(String(row.card_name??''))?1000000000:0)+(row.has_psa10?100000000:0)+Number(row.amount_micros);
+}
 export async function refreshWebsiteSnapshot(cache,read,connectionString,now=Date.now(),workMs=38000){
  if(!cache)throw new Error('SITE_CACHE_NOT_CONFIGURED');
  const previous=await readWebsiteSnapshot(cache);
@@ -46,7 +60,8 @@ export async function refreshWebsiteSnapshot(cache,read,connectionString,now=Dat
  try{
   const outcome=await read(connectionString,async store=>{
    const meta=await store.context();
-   if(job?.schemaVersion!==3||job.catalogVersion!==meta.catalogVersion||job.phase==='complete')job={schemaVersion:3,catalogVersion:meta.catalogVersion,anchorDate:meta.anchorDate,startedAt:new Date(now).toISOString(),phase:'counts',cardCursor:'',publicationIndex:0,seriesCursor:'0',cardsScanned:0,pricesScanned:0,counts:{total:0,byGame:{},bySet:{}},leaders:{gainers:[],highest:[]},trackerCursor:'',defaultCardId:null,hasHistory:false,trackerLeaders:{gainers:[],losers:[],highest:[]}};
+   if(job?.schemaVersion!==3||job.catalogVersion!==meta.catalogVersion||job.phase==='complete')job={schemaVersion:3,catalogVersion:meta.catalogVersion,anchorDate:meta.anchorDate,startedAt:new Date(now).toISOString(),phase:'counts',cardCursor:'',publicationIndex:0,seriesCursor:'0',cardsScanned:0,pricesScanned:0,counts:{total:0,byGame:{},bySet:{}},leaders:{gainers:[],highest:[]},trackerCursor:'',defaultCardId:null,defaultFallbackId:null,defaultCardScore:null,hasHistory:false,trackerLeaders:{gainers:[],losers:[],highest:[]}};
+   if(job.defaultCardScore===undefined)job.defaultCardScore=null;
    const allowedGames=new Set(meta.games.map(g=>g.id)),gainers=createLeaderAccumulator(job.leaders.gainers,'gainers'),highest=createLeaderAccumulator(job.leaders.highest,'highest');
    const pokemon=meta.games.find(game=>game.slug==='pokemon');
    const trackerBoards=Object.fromEntries(Object.entries(job.trackerLeaders).map(([kind,rows])=>
@@ -70,16 +85,16 @@ export async function refreshWebsiteSnapshot(cache,read,connectionString,now=Dat
     }else if(job.phase==='tracker'){
      const rows=pokemon?await store.trackerChunk(pokemon.id,job.trackerCursor,!job.hasHistory):[];
      for(const row of rows){
-      if(row.default_series_id!=null&&(!job.defaultCardId||(!job.hasHistory&&row.has_history))){
-       job.defaultCardId=row.card_ref;
-       job.hasHistory=row.has_history;
-      }
+      if(row.default_series_id!=null&&row.has_history===true&&!job.defaultFallbackId)job.defaultFallbackId=row.card_ref;
+      const score=defaultScore(row);
+      if(score!==null&&(job.defaultCardScore===null||score>job.defaultCardScore)){job.defaultCardId=row.card_ref;job.defaultCardScore=score;job.hasHistory=true;}
       if(!row.series_id)continue;
       const leader=candidate(row);
-      leader.gain=finitePercent(row.change_30d_percent)??leader.gain;
+      leader.gain=trackerChange(row);
+      leader.changeWindow=leader.gain===null?null:(row.tracker_change_window??null);
       trackerBoards.highest.add(leader);
-      if(leader.gain>0)trackerBoards.gainers.add(leader);
-      if(leader.gain<0)trackerBoards.losers.add(leader);
+      if(leader.gain!==null&&leader.gain>0)trackerBoards.gainers.add(leader);
+      if(leader.gain!==null&&leader.gain<0)trackerBoards.losers.add(leader);
      }
      if(rows.length)job.trackerCursor=rows.at(-1).card_ref;
      if(rows.length<100)job.phase='hydrate';
@@ -88,12 +103,15 @@ export async function refreshWebsiteSnapshot(cache,read,connectionString,now=Dat
      const rankings={};
      for(const [kind,board] of Object.entries(trackerBoards)){
       const cards=await store.hydrateRanking(board.rows,meta);
+      const leaderBySeries=new Map(board.rows.map(row=>[String(row.series_id),row]));
       rankings[kind]=cards.map(card=>{
+       const leader=leaderBySeries.get(String(card.reference?.seriesId));
        const monthly=card.reference.change30dPercent,weekly=card.price_change_7d_percent;
-       return {...card,trackerChangePercent:monthly??weekly,trackerChangeWindow:(monthly??weekly)==null?null:changeWindow(card.price_as_of,monthly!=null?card.reference.baseline30dOn:card.baseline_7d_on)};
+       const change=leader?leader.gain:(monthly??weekly);
+       return {...card,trackerChangePercent:change,trackerChangeWindow:leader?leader.changeWindow:(change==null?null:changeWindow(card.price_as_of,monthly!=null?card.reference.baseline30dOn:card.baseline_7d_on))};
       });
      }
-     const tracker={rankings,defaultCardId:job.defaultCardId};
+     const tracker={rankings,defaultCardId:job.defaultCardId??job.defaultFallbackId};
      try{
       tracker.defaultView=await store.tracker(new URLSearchParams(),{...meta,trackerSnapshot:tracker});
       delete tracker.defaultView.rankings;

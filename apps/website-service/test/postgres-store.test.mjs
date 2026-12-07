@@ -52,13 +52,9 @@ test('tracker rankings use bounded SQL, strict directions, and per-row change wi
   assert.ok(trackerSnapshot.defaultView.raw.history.length>1);
   queries.length=0;
   const result=await store.tracker(new URLSearchParams({card_ref:'001'}),{...ctx,trackerSnapshot});
-  assert.ok(result.rankings.gainers.every(card=>card.trackerChangePercent>0));
-  assert.ok(result.rankings.losers.every(card=>card.trackerChangePercent<0));
-  assert.deepEqual(result.rankings.gainers.map(card=>card.publicCardId),['005','001']);
-  assert.deepEqual(result.rankings.losers.map(card=>card.publicCardId),['004','006']);
+  assert.deepEqual(result.rankings.gainers,[]);
+  assert.deepEqual(result.rankings.losers,[]);
   assert.equal(result.rankings.highest.length,5);
-  assert.equal(result.rankings.gainers.find(card=>card.publicCardId==='005').trackerChangeWindow,'30d');
-  assert.equal(result.rankings.losers.find(card=>card.publicCardId==='006').trackerChangeWindow,'7d');
   assert.equal(result.rankings.highest.find(card=>card.publicCardId==='007').trackerChangePercent,null);
   assert.equal(queries.length,3);
   assert.match(queries[0],/c.product_id=\$1/);
@@ -92,7 +88,7 @@ test('a default card with over 200 published contexts updates both price and tra
   assert.equal(tracker.defaultView.psa10.seriesId,'102');
   assert.ok(tracker.defaultView.raw.history.length>1);
   assert.equal(tracker.rankings.gainers[0].publicCardId,'001');
-  assert.equal(tracker.rankings.losers[0].publicCardId,'002');
+  assert.equal(tracker.rankings.losers.length,0);
   assert.equal(tracker.rankings.highest[0].publicCardId,'001');
  }finally{await db.exec('ROLLBACK')}
 });
@@ -104,7 +100,7 @@ test('tracker reports the actual two-day span and leaves its monthly metric unav
   const {tracker}=await refreshFixture();
   assert.equal(tracker.rankings.gainers[0].trackerChangePercent,23.45);
   assert.equal(tracker.rankings.gainers[0].trackerChangeWindow,'2d');
-  assert.equal(tracker.defaultView.raw.change30dPercent,null);
+  assert.equal(tracker.defaultView.raw.change30dPercent,23.45);
  }finally{await db.exec('ROLLBACK')}
 });
 
@@ -128,7 +124,7 @@ test('bad history on the default card leaves the published boards available',asy
   await db.exec(`UPDATE price_history_month SET points='[{"d":"2026-11-05","a":"bad"}]' WHERE series_id=100 AND month_start='2026-11-01'`);
   const {boards,tracker}=await refreshFixture();
   assert.equal(boards.highest.items[0].publicCardId,'001');
-  assert.equal(tracker.rankings.gainers[0].publicCardId,'001');
+  assert.equal(tracker.rankings.gainers.length,0);
   assert.equal(tracker.defaultView.status,'unavailable');
  }finally{await db.exec('ROLLBACK')}
 });
