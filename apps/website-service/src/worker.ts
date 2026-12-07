@@ -40,6 +40,15 @@ export function createWebsiteService(read = withReadOnlyCatalog) {
     }
     if (mode !== 'postgres') throw new Error('CATALOG_MODE_NOT_CONFIGURED');
     const websiteSnapshot=await readWebsiteSnapshot(env.SITE_CACHE);
+    if(path==='/price-tracker'){
+     const tracker=websiteSnapshot?.tracker;
+     if(!tracker?.defaultView||!['gainers','losers','highest'].every(kind=>Array.isArray(tracker.rankings?.[kind])))
+      return respond({success:false,error:{code:'TRACKER_UPDATING',requestId}},503);
+     const params=url.searchParams;
+     if(!params.get('card_ref')&&!params.get('id')&&!params.get('q')&&(params.get('days')??'365')==='365'){
+      return respond({success:true,data:{...tracker.defaultView,rankings:tracker.rankings},meta:{requestId,catalogVersion:websiteSnapshot.catalogVersion,datasetMode:'published-read-only',snapshotCapturedAt:websiteSnapshot.generatedAt,versionScope:'ranking-snapshot'}});
+     }
+    }
     if(/^\/rankings\/(gainers|highest)$/.test(path)){
      const kind=path.split('/')[2];
      if(!websiteSnapshot)return respond({success:false,error:{code:'RANKINGS_UPDATING',requestId}},503);
@@ -59,7 +68,7 @@ export function createWebsiteService(read = withReadOnlyCatalog) {
      return respond({success:false,error:{code:'CATALOG_READ_BUDGET_EXCEEDED',requestId}},429);
     }
     const result = await read(connectionString(env), async store => {
-     const baseMeta=await store.context();const meta = {...baseMeta,games:baseMeta.games.map((g:{id:string;name:string;slug:string})=>({...g,cardCount:websiteSnapshot?.counts?.byGame[g.id]??null})),counts:websiteSnapshot?.counts??null,countedAt:websiteSnapshot?.generatedAt??null};
+     const baseMeta=await store.context();const meta = {...baseMeta,games:baseMeta.games.map((g:{id:string;name:string;slug:string})=>({...g,cardCount:websiteSnapshot?.counts?.byGame[g.id]??null})),counts:websiteSnapshot?.counts??null,countedAt:websiteSnapshot?.generatedAt??null,trackerSnapshot:websiteSnapshot?.tracker??null};
      if (path === '/health') data = { status: 'ok', mode: 'published-read-only',refresh:await readRefreshStatus(env.SITE_CACHE) };
      else if (path === '/games') data = { items: meta.games };
      else if (path === '/page-data') data = await store.pageData(url.searchParams, meta);

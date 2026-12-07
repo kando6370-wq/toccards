@@ -12,7 +12,7 @@ export async function resolveServicePage(url, binding) {
    const payload=response.ok?await readBoundedJson(response):null;
    if(payload?.success!==true||payload.meta?.datasetMode!=='published-read-only'||!payload.data)return {...createRenderer({liveSite:true,trackerData:{status:'unavailable'}}).resolvePage(url),dataAvailable:false};
    const data=payload.data,renderer=createRenderer({liveSite:true,trackerData:data,catalog:{mode:'published-read-only',catalogVersion:payload.meta.catalogVersion,capturedAt:data.windowEnd??null}});
-   return {...renderer.resolvePage(url),dataAvailable:data.status==='available'};
+   return {...renderer.resolvePage(url),dataAvailable:['available','ok'].includes(data.status)&&data.card!=null};
   }catch{return {...createRenderer({liveSite:true,trackerData:{status:'unavailable'}}).resolvePage(url),dataAvailable:false};}
  }
  if(url.pathname==='/card-price-checker'){

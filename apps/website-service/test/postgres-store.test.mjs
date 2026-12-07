@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {PGlite} from '@electric-sql/pglite';
 import {createPostgresStore,usd} from '../src/postgres-store.mjs';
+import {refreshWebsiteSnapshot,snapshotKey} from '../src/site-snapshots.mjs';
 const db=new PGlite();await db.exec(await readFile(new URL('./fixtures/catalog.sql',import.meta.url),'utf8'));
 const queries=[];const store=createPostgresStore(async(sql,params)=>{queries.push(sql);return (await db.query(sql,params)).rows;});const ctx=await store.context();test.after(()=>db.close());
 test('all-card browsing preserves string IDs, zero and missing prices with honest totals',async()=>{const r=await store.listCards(new URLSearchParams({pageSize:'2'}),ctx);assert.equal(r.total,null);assert.equal(r.returnedCount,2);assert.equal(r.hasMore,true);assert.equal(r.nextCursor,'002');assert.equal(r.items[0].card_ref,'001');assert.equal(r.items[0].price_usd,123.45);assert.equal(r.items[1].price_usd,0);const tail=await store.listCards(new URLSearchParams({after:r.nextCursor}),ctx);assert.deepEqual(tail.items.map(c=>c.card_ref),['003']);assert.equal(tail.items[0].price_usd,null)});
@@ -25,6 +26,113 @@ test('published price ranges compare numeric micros and keep a real zero distinc
  const above=await store.listCards(new URLSearchParams({price:'over100'}),ctx);assert.deepEqual(above.items.map(c=>c.card_ref),['001']);assert.equal(above.items[0].price_usd,123.45);
 });
 
+test('tracker rankings use bounded SQL, strict directions, and per-row change windows',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec(`INSERT INTO cards_all VALUES
+   ('004',1,'Pokemon','A','Test Set','TEST','004/010','Falling Card',NULL,'Cards','2026-11-06'),
+   ('005',1,'Pokemon','A','Test Set','TEST','005/010','Rising Card',NULL,'Cards','2026-11-06'),
+   ('006',1,'Pokemon','A','Test Set','TEST','006/010','Weekly Fall',NULL,'Cards','2026-11-06'),
+   ('007',1,'Pokemon','A','Test Set','TEST','007/010','No Change Baseline',NULL,'Cards','2026-11-06');
+   INSERT INTO price_series VALUES
+    (400,1,'falling','market','004','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+    (500,1,'rising','market','005','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+    (600,1,'weekly-fall','market','006','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+    (700,1,'no-baseline','market','007','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true);
+   INSERT INTO price_current_snapshot(batch_id,series_id,observed_on,amount_micros,change_7d_percent,change_30d_percent)
+    VALUES(10,400,'2026-11-06',5000000,-5,-5),(10,500,'2026-11-06',6000000,7,10),(10,600,'2026-11-06',7000000,-2,NULL),(10,700,'2026-11-06',8000000,NULL,NULL);`);
+  await db.exec("UPDATE price_current_snapshot SET baseline_30d_on='2026-10-07' WHERE series_id=500; UPDATE price_current_snapshot SET baseline_7d_on='2026-10-30' WHERE series_id=600");
+  // A priced card sorts first, but its preferred raw series has no chart history.
+  await db.exec("UPDATE cards_all SET product_id='000' WHERE product_id='002'; UPDATE price_series SET card_ref='000' WHERE card_ref='002'");
+  const saved=new Map();
+  const kv={get:async()=>null,put:async(key,value)=>saved.set(key,JSON.parse(value))};
+  await refreshWebsiteSnapshot(kv,async(_,run)=>run(store),'fixture');
+  const trackerSnapshot=saved.get(snapshotKey).tracker;
+  assert.equal(trackerSnapshot.defaultCardId,'001');
+  assert.ok(trackerSnapshot.defaultView.raw.history.length>1);
+  queries.length=0;
+  const result=await store.tracker(new URLSearchParams({card_ref:'001'}),{...ctx,trackerSnapshot});
+  assert.ok(result.rankings.gainers.every(card=>card.trackerChangePercent>0));
+  assert.ok(result.rankings.losers.every(card=>card.trackerChangePercent<0));
+  assert.deepEqual(result.rankings.gainers.map(card=>card.publicCardId),['005','001']);
+  assert.deepEqual(result.rankings.losers.map(card=>card.publicCardId),['004','006']);
+  assert.equal(result.rankings.highest.length,5);
+  assert.equal(result.rankings.gainers.find(card=>card.publicCardId==='005').trackerChangeWindow,'30d');
+  assert.equal(result.rankings.losers.find(card=>card.publicCardId==='006').trackerChangeWindow,'7d');
+  assert.equal(result.rankings.highest.find(card=>card.publicCardId==='007').trackerChangePercent,null);
+  assert.equal(queries.length,3);
+  assert.match(queries[0],/c.product_id=\$1/);
+  assert.match(queries[1],/s.card_ref=\$1/);
+  assert.match(queries[2],/h.series_id IN/);
+ } finally { await db.exec('ROLLBACK'); }
+});
+
+async function refreshFixture(){
+ const saved=new Map();
+ const kv={get:async key=>saved.get(key)??null,put:async(key,value)=>saved.set(key,JSON.parse(value))};
+ const result=await refreshWebsiteSnapshot(kv,async(_,run)=>run(store),'fixture');
+ assert.equal(result.updated,true);
+ return saved.get(snapshotKey);
+}
+
+test('a default card with over 200 published contexts updates both price and tracker boards',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec(`INSERT INTO price_series(series_id,source_id,source_record_id,metric_code,card_ref,currency_code,grader_code,is_active)
+   SELECT 1000+i,1,'extra-'||i,'market','001','USD','RAW',true FROM generate_series(1,201) i;
+   INSERT INTO price_current_snapshot(batch_id,series_id,observed_on,amount_micros)
+   SELECT 10,1000+i,'2026-11-06',1000000 FROM generate_series(1,201) i;
+   UPDATE price_current_snapshot SET baseline_7d_on='2026-10-30',baseline_7d_amount_micros=100000000 WHERE series_id=100;
+   UPDATE price_current_snapshot SET amount_micros=5000000,change_7d_percent=-5 WHERE series_id=200`);
+  const {boards,tracker}=await refreshFixture();
+  for(const board of [boards.gainers,boards.highest])assert.equal(board.items[0].publicCardId,'001');
+  assert.equal(tracker.defaultCardId,'001');
+  assert.deepEqual(tracker.defaultView.card.references.map(r=>r.seriesId).sort(),['100','102']);
+  assert.equal(tracker.defaultView.raw.seriesId,'100');
+  assert.equal(tracker.defaultView.psa10.seriesId,'102');
+  assert.ok(tracker.defaultView.raw.history.length>1);
+  assert.equal(tracker.rankings.gainers[0].publicCardId,'001');
+  assert.equal(tracker.rankings.losers[0].publicCardId,'002');
+  assert.equal(tracker.rankings.highest[0].publicCardId,'001');
+ }finally{await db.exec('ROLLBACK')}
+});
+
+test('tracker reports the actual two-day span and leaves its monthly metric unavailable',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec("UPDATE price_current_snapshot SET change_30d_percent=23.45,baseline_30d_on='2026-11-04' WHERE series_id=100");
+  const {tracker}=await refreshFixture();
+  assert.equal(tracker.rankings.gainers[0].trackerChangePercent,23.45);
+  assert.equal(tracker.rankings.gainers[0].trackerChangeWindow,'2d');
+  assert.equal(tracker.defaultView.raw.change30dPercent,null);
+ }finally{await db.exec('ROLLBACK')}
+});
+
+test('non-finite published changes stay null and a priced card remains on highest boards',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec("UPDATE price_current_snapshot SET change_30d_percent='Infinity',change_7d_percent='NaN' WHERE series_id IN (100,101)");
+  const {boards,tracker}=await refreshFixture();
+  assert.equal(boards.highest.items[0].price_change_7d_percent,null);
+  assert.equal(tracker.rankings.highest[0].trackerChangePercent,null);
+  assert.equal(tracker.rankings.highest[0].trackerChangeWindow,null);
+  assert.equal(tracker.defaultView.raw.change30dPercent,null);
+  assert.equal(tracker.rankings.gainers.length,0);
+  assert.equal(tracker.rankings.losers.length,0);
+ }finally{await db.exec('ROLLBACK')}
+});
+
+test('bad history on the default card leaves the published boards available',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec(`UPDATE price_history_month SET points='[{"d":"2026-11-05","a":"bad"}]' WHERE series_id=100 AND month_start='2026-11-01'`);
+  const {boards,tracker}=await refreshFixture();
+  assert.equal(boards.highest.items[0].publicCardId,'001');
+  assert.equal(tracker.rankings.gainers[0].publicCardId,'001');
+  assert.equal(tracker.defaultView.status,'unavailable');
+ }finally{await db.exec('ROLLBACK')}
+});
+
 test('single-card prices use the existing active-card partial index at catalog scale',async()=>{
  await db.exec('BEGIN');
  try{
@@ -32,11 +140,21 @@ test('single-card prices use the existing active-card partial index at catalog s
    CREATE INDEX active_card_prices ON price_series(card_ref,grader_code,grade_min_x10,grade_max_x10,condition_code,language_code,finish_code) INCLUDE(series_id,source_id,metric_code,currency_code) WHERE is_active;
    INSERT INTO price_series(series_id,source_id,source_record_id,metric_code,card_ref,currency_code,grader_code,is_active) SELECT 1000+i,1,'extra-'||i,'market','extra-'||i,'USD','RAW',true FROM generate_series(1,20000) i;
    INSERT INTO price_current_snapshot(batch_id,series_id,observed_on,amount_micros) SELECT 10,1000+i,'2026-11-07',1000000 FROM generate_series(1,20000) i;ANALYZE;`);
+  await db.exec(`CREATE INDEX idx_cards_all_game_product ON cards_all(game_id,product_id);
+   INSERT INTO cards_all(product_id,game_id) SELECT 'extra-'||i,1 FROM generate_series(1,20000) i; ANALYZE cards_all;`);
   let captured;const actual=createPostgresStore(async(sql,values)=>{if(sql.includes('FROM price_series s'))captured={sql,values};return (await db.query(sql,values)).rows});
   const meta=await actual.context();await actual.getCard('001',new URLSearchParams(),meta);
   const plan=(await db.query('EXPLAIN (FORMAT JSON,COSTS OFF) '+captured.sql,captured.values)).rows[0]['QUERY PLAN'][0].Plan;
   const indexes=[];function walk(p){if(p['Index Name'])indexes.push(p['Index Name']);for(const child of p.Plans??[])walk(child)}walk(plan);
   assert.ok(indexes.includes('active_card_prices'),JSON.stringify(plan));
+  const rows=await actual.trackerChunk(1,'',true);
+  assert.equal(rows.length,100);
+  const chunkPlan=(await db.query('EXPLAIN (FORMAT JSON,COSTS OFF) '+captured.sql,captured.values)).rows[0]['QUERY PLAN'][0].Plan;
+  const nodes=[];function collect(node){nodes.push(node);for(const child of node.Plans??[])collect(child)}collect(chunkPlan);
+  assert.ok(nodes.some(n=>n['Node Type']==='Limit'&&n.Plans?.[0]?.['Index Name']==='idx_cards_all_game_product'));
+  for(const relation of ['cards_all','price_series','price_current_snapshot']){
+   assert.ok(!nodes.some(n=>n['Relation Name']===relation&&n['Node Type']==='Seq Scan'),relation);
+  }
  }finally{await db.exec('ROLLBACK')}
 });
 
