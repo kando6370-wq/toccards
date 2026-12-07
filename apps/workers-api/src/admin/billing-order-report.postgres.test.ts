@@ -40,17 +40,23 @@ beforeAll(async () => {
     source_notification_uuid,storefront_country_code,amount_micros,currency,amount_usd_micros,purchase_at,created_at,updated_at,charge_count)
     VALUES ('apple','apple-chain','app_store','Sandbox','apple','ios.weekly','PURCHASE','active','initial_purchase','asn','USA',10000000,'USD',10000000,?,?,?,1)`)
     .bind(stamp(3), stamp(3), stamp(3)).run();
-  await db.exec(`INSERT INTO app_installation(installation_id,platform,first_seen_at,last_seen_at,uid)
-    VALUES ('android-install','Android','${stamp(1)}','${stamp(1)}','android-uid'), ('different-platform','iOS','${stamp(2)}','${stamp(2)}','android-uid')`);
+  await db.exec(`INSERT INTO "user"(id,email,created_at,updated_at) VALUES ('android-uid','buyer@example.invalid','${stamp(1)}','${stamp(1)}');
+    INSERT INTO platform_account(id,user_id,platform,created_at,updated_at) VALUES ('android-uid','android-uid','android','${stamp(1)}','${stamp(1)}');
+    INSERT INTO anonymous_account(id,device_id,platform,created_at)
+    VALUES ('100101','guest-install','android','${stamp(1)}');
+    INSERT INTO app_installation(installation_id,platform,first_seen_at,last_seen_at,uid) VALUES
+    ('guest-install','Android','${stamp(1)}','${stamp(1)}','100101'),
+    ('android-install','Android','${stamp(2)}','${stamp(2)}','android-uid'), ('different-platform','iOS','${stamp(1)}','${stamp(1)}','android-uid')`);
   for (const [scope, store, orderId, purchase] of [[playScope, "test", "trial", "first"], [playScope, "test", "paid", "current"],
     [playScope, "live", "live", "live"], [otherScope, "test", "other-package", "other"]]) {
     const date = stamp(orderId === "trial" ? 2 : 4);
-    await db.prepare(`INSERT INTO google_play_purchase (scope,token_hash,token_encrypted,chain_id,store_kind,state,expires_at,auto_renew,superseded,latest_order_id)
-      VALUES (?,?,?,'shared-chain',?,'CANCELED','2099-01-01T00:00:00.000Z',false,?,?)`)
-      .bind(scope, purchase, "sealed-fixture", store, purchase === "first", orderId).run();
+    const owner = scope === playScope && store === "test" ? "guest:100101" : "android-uid";
+    await db.prepare(`INSERT INTO google_play_purchase (scope,token_hash,token_encrypted,chain_id,store_kind,state,expires_at,auto_renew,superseded,latest_order_id,owner_id)
+      VALUES (?,?,?,'shared-chain',?,'CANCELED','2099-01-01T00:00:00.000Z',false,?,?,?)`)
+      .bind(scope, purchase, "sealed-fixture", store, purchase === "first", orderId, owner).run();
     await db.prepare(`INSERT INTO google_play_order(scope,store_kind,order_id,token_hash,owner_id,product_id,base_plan_id,country,currency,period_start,free_trial)
-      VALUES (?,?,?,?,'android-uid','android.premium','monthly','US','USD',?,?)`)
-      .bind(scope, store, orderId, purchase, date, orderId === "trial").run();
+      VALUES (?,?,?,?,?,'android.premium','monthly','US','USD',?,?)`)
+      .bind(scope, store, orderId, purchase, owner, date, orderId === "trial").run();
     const amount = orderId === "trial" ? 0 : orderId === "paid" ? 20_000_000 : 99_000_000;
     await db.prepare("INSERT INTO google_play_order_event VALUES (?,?,?,'charge','charge',?,?,?)").bind(scope, store, orderId, date, amount, amount).run();
   }
@@ -85,7 +91,23 @@ it("combines Apple and Play once per order, calculates complete totals before gl
   });
   expect(await data(`${filtered}&page=2`)).toMatchObject({ items: [{ order_id: "apple", platform: "iOS", subscription_status: "ACTIVE" }] });
   expect(await data(`${filtered}&page=3`)).toMatchObject({ items: [{ order_id: "trial", platform: "Android", order_status: "trial", charge_count: 0 }] });
-  expect(await data(`${base}?environment=Production`)).toMatchObject({ total: 1, items: [{ order_id: "live" }] });
+  expect(await data(`${base}?environment=Production`)).toMatchObject({ total: 1, items: [{ order_id: "live", uid: "android-uid", install_time: stamp(2) }] });
+});
+
+it("keeps the guest order tied to its original Android installation after the installation UID changes", async () => {
+  const path = `${base}?platform=Android&order_id=paid`;
+  await db.exec("BEGIN");
+  try {
+    await db.exec(`UPDATE anonymous_account SET upgraded_user_id='android-uid' WHERE id='100101';
+      UPDATE app_installation SET uid='next-guest' WHERE installation_id='guest-install'`);
+    expect(await data(path)).toMatchObject({ total: 1, items: [{ uid: "guest:100101", install_time: stamp(1) }] });
+    await db.exec("UPDATE app_installation SET platform='iOS' WHERE installation_id='guest-install'");
+    expect(await data(path)).toMatchObject({ items: [{ install_time: null }] });
+    await db.exec("DELETE FROM app_installation WHERE installation_id='guest-install'");
+    expect(await data(path)).toMatchObject({ total: 1, items: [{ uid: "guest:100101", install_time: null }] });
+  } finally {
+    await db.exec("ROLLBACK");
+  }
 });
 
 it("excludes an unknown net amount without losing a separately confirmed successful refund", async () => {
@@ -103,7 +125,7 @@ it("excludes an unknown net amount without losing a separately confirmed success
 });
 
 it("uses the same scope, SKU, state and UTC boundaries for the list and XLSX", async () => {
-  const filters = new URLSearchParams({ platform: "Android", environment: "Sandbox", uid: "ANDROID-UID", country: "US,FR",
+  const filters = new URLSearchParams({ platform: "Android", environment: "Sandbox", uid: "GUEST:100101", country: "US,FR",
     sku: "android.premium / monthly", status: "partial_refund", subscription_status: "ACTIVE", auto_renew: "false", charge_count: "1",
     install_from: stamp(1), install_to: stamp(1), purchase_from: stamp(5), purchase_to: stamp(5) });
   expect(await data(`${base}?${filters}`)).toMatchObject({ total: 1 });
@@ -112,6 +134,7 @@ it("uses the same scope, SKU, state and UTC boundaries for the list and XLSX", a
   const sheet = strFromU8(unzipSync(new Uint8Array(await res.arrayBuffer()))["xl/worksheets/sheet1.xml"]);
   expect(sheet).toContain("退款金额（USD）");
   expect(sheet).toContain(">paid<");
+  expect(sheet).toContain(stamp(1));
   expect(sheet).toContain("<v>20</v>");
   expect(sheet).toContain("<v>5</v>");
   expect(sheet.match(/<row /g)).toHaveLength(2);
