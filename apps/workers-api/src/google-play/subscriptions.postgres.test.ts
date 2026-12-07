@@ -29,7 +29,7 @@ let fixtureResponse: ((url: string) => Response | Promise<Response> | undefined)
 beforeEach(() => { fixtureResponse = undefined; });
 beforeAll(async () => {
   db = await PGliteDatabase.create();
-  for (const name of ["0000_business_schema", "0001_price_domain", "0006_mutation_lock", "0014_subscription_display_config", "0018_platform_account_isolation", "0019_google_play_subscriptions", "0020_google_play_first_charge", "0021_google_play_notification_details", "0022_google_play_guest_owners"]) {
+  for (const name of ["0000_business_schema", "0001_price_domain", "0006_mutation_lock", "0014_subscription_display_config", "0018_platform_account_isolation", "0019_google_play_subscriptions", "0020_google_play_first_charge", "0021_google_play_notification_details", "0022_google_play_guest_owners", "0024_drop_google_play_test_space"]) {
     await db.exec(readFileSync(new URL(`../db/postgres/migrations/${name}.sql`, import.meta.url), "utf8"));
   }
   const key = generateKeyPairSync("rsa", {modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"}).toString();
@@ -102,7 +102,14 @@ it("meters opt-in dev beta sessions across paywalls without treating a sideload 
     await db.query("INSERT INTO google_play_legacy_space(scope,owner_type,owner_id,created_at) VALUES($1,'user','android',$2)",[betaScope,past]);
     expect(await (await call("entitlements/google/play")).json()).toMatchObject({data:{access_policy:"legacy_free",premium:false,sales_available:false}});
     expect(await (await call("scan/quota")).json()).toMatchObject({data:{unlimited:true}});
+    await db.query("UPDATE google_play_session_build SET package_name=$1 WHERE session_id='new-install'",[beta.GOOGLE_PLAY_PACKAGE_NAME]);
+    expect(await (await call("entitlements/google/play")).json()).toMatchObject({data:{access_policy:"legacy_free",can_purchase:true,premium:false,account_ref:expect.any(String)}});
+    expect(await (await call("google-play/catalog?placement=page&presentation=1")).json()).toMatchObject({data:{status:"unconfigured"}});
+    expect(await (await call("scan/quota")).json()).toMatchObject({data:{unlimited:true}});
+    await db.query("UPDATE google_play_rollout SET sales_enabled=false WHERE scope=$1",[betaScope]);
+    expect(await (await call("entitlements/google/play")).json()).toMatchObject({data:{access_policy:"legacy_free",can_purchase:false,account_ref:null}});
   } finally {
+    await db.query("UPDATE google_play_session_build SET package_name=$1 WHERE session_id='new-install'",[env.GOOGLE_PLAY_PACKAGE_NAME!]);
     await db.query("DELETE FROM google_play_legacy_space WHERE scope=$1",[betaScope]);
     await db.query("DELETE FROM google_play_rollout WHERE scope=$1",[betaScope]);
   }
@@ -133,6 +140,8 @@ it("verifies against Play, delivers only to the bound Android space and keeps re
   expect((await request("entitlements/google/verify","apple","ios",args)).status).toBe(403);
   await db.query(`INSERT INTO portfolio_folder(id,owner_type,owner_id,name,is_default,created_at,updated_at)
     VALUES ('play-home','user','android','Main',1,$1,$1)`, [now.toISOString()]);
+  const ready = await request("entitlements/google/play", "new-install", "android");
+  expect(await ready.json()).toMatchObject({data:{can_purchase:true,premium:false,account_ref:reference}});
   const performance = () => request("portfolio/performance", "new-install", "android");
   const locked = await performance();
   expect([locked.status, await locked.json()]).toMatchObject([403, { error: { code: "PREMIUM_REQUIRED" } }]);
@@ -159,14 +168,20 @@ it("verifies against Play, delivers only to the bound Android space and keeps re
   state="CANCELED";
   expect((await syncPurchase(env,scope,token,owner.owner_id)).premium).toBe(true);
 });
-it("allows test access only for approved Android spaces and keeps test orders independent",async () => {
-  testPurchase=true; state="ACTIVE";
-  await expect(syncPurchase(env,scope,"test-purchase",owner.owner_id)).rejects.toMatchObject({code:"GOOGLE_PLAY_TEST_SPACE_REQUIRED"});
-  await db.query("INSERT INTO google_play_test_space VALUES($1,$2)",[scope,owner.owner_id]);
-  expect((await syncPurchase(env,scope,"test-purchase",owner.owner_id)).premium).toBe(true);
-  const hash = await playDigest(env,scope,"token","test-purchase");
-  expect((await db.query(`SELECT store_kind,token_encrypted FROM google_play_purchase WHERE token_hash=$1`,[hash])).rows[0]).toMatchObject({store_kind:"test",token_encrypted:expect.not.stringContaining("test-purchase")});
-  testPurchase=false;
+it("grants verified test purchases to their bound account on purchase and restore", async () => {
+  testPurchase = true; state = "ACTIVE";
+  try {
+    for (const action of ["purchase", "restore"]) {
+      const response = await request("entitlements/google/verify", "new-install", "android", { method:"POST",
+        headers:{"Idempotency-Key":crypto.randomUUID()}, body:JSON.stringify({purchase_token:"test-purchase"}) });
+      expect([response.status, await response.json()], action).toMatchObject([200, {data:{premium:true}}]);
+    }
+    expect((await googlePlayAccess(env,owner)).premium).toBe(true);
+    await expect(syncPurchase(env,scope,"test-purchase","different-space")).rejects.toMatchObject({code:"GOOGLE_PLAY_OWNER_CONFLICT"});
+    const hash = await playDigest(env,scope,"token","test-purchase");
+    expect((await db.query("SELECT store_kind,token_encrypted FROM google_play_purchase WHERE token_hash=$1",[hash])).rows[0])
+      .toMatchObject({store_kind:"test",token_encrypted:expect.not.stringContaining("test-purchase")});
+  } finally { testPurchase = false; }
 });
 it("clips a final refund to the unpaid balance and preserves previously processed partial refunds",() => {
   const facts=orderFacts({...order,orderHistory:{...order.orderHistory,refundEvent:{eventTime:future,refundDetails:{total:order.total}}}},order.orderId);
@@ -253,6 +268,8 @@ it("publishes approved Google placements with scoped role checks, revisions and 
   expect(await legacyGoogle.json()).toMatchObject({data:{products:[]}});
   const list=await call('orders?store_kind=live',operator);
   expect(await list.json()).toMatchObject({data:{scope,summary:{order_count:1,active_chains:1,gross_usd_micros:4990000,refund_usd_micros:1000000,net_usd_micros:3990000}}});
+  const testOrders=await call('orders?store_kind=test',operator);
+  expect(await testOrders.json()).toMatchObject({data:{scope,summary:{active_chains:1},rows:[{store_kind:'test'}]}});
   const exported=await call('orders/export?store_kind=live',operator);
   expect(exported.status).toBe(200); expect(new Uint8Array(await exported.arrayBuffer()).slice(0,2)).toEqual(new Uint8Array([80,75]));
 });
@@ -481,7 +498,6 @@ it("attributes only the first verified live charge and lets a single installatio
     return (await result.json() as {data:{receipt?:{order_id:string}}}).data.receipt ?? null;
   };
   await db.query("UPDATE google_play_product SET revenue_event='android_first_live' WHERE scope=$1",[scope]);
-  await db.query("INSERT INTO google_play_test_space VALUES($1,$2) ON CONFLICT DO NOTHING",[scope,owner.owner_id]);
   await syncPurchase(env,scope,revenueToken,owner.owner_id);
   expect(await claim(install)).toBeNull();
   env.GOOGLE_PLAY_SINGULAR_SDK_FROM = past;
@@ -651,6 +667,55 @@ it('imports old Play drafts and their distinct published versions without publis
   const {rows}=await db.query(`SELECT c.body->>'name' AS name,c.body->'skus'->0->>'product_id' AS sku,a.config_id IS NOT NULL AS enabled
     FROM subscription_display_config c LEFT JOIN subscription_display_active a ON a.config_id=c.id WHERE c.scope=$1 ORDER BY name`,[oldScope]);
   expect(rows).toEqual([{name:'Current public copy',sku:'premium/monthly/',enabled:true},{name:'Updated draft',sku:'premium/monthly/',enabled:false}]);
+});
+
+it.each([
+  ["development", "com.kando.kandoApp.beta", "cardai.dev", "cardai-dev-weekly-auto-v2"],
+  ["production", "com.cardai.tcg", "cardai.pro", "cardai-weekly"],
+] as const)("restores a guest's valid test subscription in %s only until its verified expiry", async (environment, packageName, productId, basePlanId) => {
+  const bindings = {...env, APP_ENVIRONMENT:environment, GOOGLE_PLAY_PACKAGE_NAME:packageName};
+  const target = googlePlayScope(bindings)!;
+  const id = 'test-guest-' + environment;
+  const guest = {...owner, owner_type:'anonymous' as const, owner_id:id, data_space_id:id, session_id:id, user_id:null};
+  await db.query("INSERT INTO anonymous_account(id,device_id,platform,status,created_at) VALUES($1,$1,'android','active',$2)", [id,now.toISOString()]);
+  await db.query("SELECT google_play_prepare_rollout($1,$2,231)", [target,past]);
+  await db.query("UPDATE google_play_rollout SET metering_enabled=true,sales_enabled=true WHERE scope=$1", [target]);
+  await insertPlatformSession(db, {package_name:packageName, version_code:235, certificate_digest:'test', verified_at:now.toISOString()},
+    "INSERT INTO session(id,owner_type,owner_id,platform,refresh_token,expires_at,created_at) VALUES(?,'anonymous',?,'android',?,?,?)",
+    id,id,id,future,past).run();
+  const auth = await signAccessToken({owner_type:'anonymous', owner_id:id, session_id:id},env.JWT_SECRET);
+  const headers = {Authorization:'Bearer '+auth, 'Content-Type':'application/json'};
+  const policy = await app.request('/api/v1/entitlements/google/play',{headers},bindings);
+  const {data} = await policy.json() as {data:{account_ref:string}};
+  expect([policy.status,data]).toMatchObject([200,{can_purchase:true, premium:false, account_ref:expect.any(String)}]);
+  await db.query("INSERT INTO google_play_legacy_space(scope,owner_type,owner_id,created_at) VALUES($1,'anonymous',$2,$3)",[target,id,past]);
+  const legacyPolicy = await app.request('/api/v1/entitlements/google/play',{headers},bindings);
+  expect(await legacyPolicy.json()).toMatchObject({data:{access_policy:'legacy_free',can_purchase:true,account_ref:data.account_ref}});
+  let acks = 0;
+  fixtureResponse = url => {
+    if (url.endsWith(':acknowledge')) { acks++; return new Response(null,{status:204}); }
+    if (url.includes('/purchases/subscriptionsv2/tokens/')) return Response.json({
+      kind:'androidpublisher#subscriptionPurchaseV2', subscriptionState:'SUBSCRIPTION_STATE_ACTIVE', testPurchase:{},
+      acknowledgementState:acks ? 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED' : 'ACKNOWLEDGEMENT_STATE_PENDING',
+      externalAccountIdentifiers:{obfuscatedExternalAccountId:data.account_ref}, lineItems:[{...plan, productId, offerDetails:{basePlanId}}],
+    });
+  };
+  for (const action of ['purchase','restore']) {
+    const verify = await app.request('/api/v1/entitlements/google/verify', {method:'POST',
+      headers:{...headers,'Idempotency-Key':crypto.randomUUID()}, body:JSON.stringify({purchase_token:token})}, bindings);
+    expect([verify.status,await verify.json()],action).toMatchObject([200,{data:{premium:true}}]);
+  }
+  expect(acks).toBe(1);
+  expect((await googlePlayAccess(bindings,guest,undefined,now)).premium).toBe(true);
+  await expect(syncPurchase(bindings,target,token,owner.owner_id,now)).rejects.toMatchObject({code:'GOOGLE_PLAY_OWNER_CONFLICT'});
+  const transfer = await request('auth/migrate-assets',owner.session_id,owner.data_space_id,{method:'POST',
+    headers:{'X-Anonymous-Authorization':'Bearer '+auth},body:JSON.stringify({anonymous_id:id})});
+  expect([transfer.status,await transfer.json()]).toMatchObject([200,{success:true}]);
+  expect(await googlePlayAccess(bindings,owner,undefined,now)).toMatchObject({access_policy:'legacy_free',premium:true,can_purchase:false});
+  expect(await syncPurchase(bindings,target,token,owner.owner_id,now)).toMatchObject({premium:true});
+  const expiry = new Date(future);
+  expect(await syncPurchase(bindings,target,token,owner.owner_id,expiry)).toMatchObject({premium:false});
+  expect(await googlePlayAccess(bindings,owner,undefined,expiry)).toMatchObject({access_policy:'legacy_free',premium:false});
 });
 
 it("restores both dev v2 defaults without Admin rows but requires exact package, product, plan and offer", async () => {

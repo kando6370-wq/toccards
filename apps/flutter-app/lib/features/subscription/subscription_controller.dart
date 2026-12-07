@@ -798,7 +798,8 @@ class SubscriptionController extends Notifier<SubscriptionState> {
       ref.listen(playPolicyProvider, (previous, next) {
         final policy = next.current;
         final recoveredPremium =
-            previous?.current?.offlineEntitlement?.state == AppPremiumState.free &&
+            previous?.current?.offlineEntitlement?.state ==
+                AppPremiumState.free &&
             policy?.premium == true &&
             !_purchasePresentationActive &&
             !state.isRestoring;
@@ -807,7 +808,9 @@ class SubscriptionController extends Notifier<SubscriptionState> {
           resultEvent: recoveredPremium
               ? SubscriptionResultEvent.externalPremium
               : null,
-          resultEventCount: recoveredPremium ? state.resultEventCount + 1 : null,
+          resultEventCount: recoveredPremium
+              ? state.resultEventCount + 1
+              : null,
         );
       });
       final play = ref.read(playPolicyProvider.notifier);
@@ -848,7 +851,8 @@ class SubscriptionController extends Notifier<SubscriptionState> {
       });
       ref.onDispose(() => unawaited(events.cancel()));
       return SubscriptionState(
-        premiumState: ref.read(playPolicyProvider).current?.entitlementState ??
+        premiumState:
+            ref.read(playPolicyProvider).current?.entitlementState ??
             AppPremiumState.unknown,
       );
     }
@@ -1305,7 +1309,6 @@ class SubscriptionController extends Notifier<SubscriptionState> {
         isRestoring: false,
         isLoading: false,
         restoreSource: source,
-        errorMessage: message == playTestSpaceRequiredMessage ? message : null,
         resultEvent: event,
         resultEventCount: state.resultEventCount + 1,
       );

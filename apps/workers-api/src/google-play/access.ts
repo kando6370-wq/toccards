@@ -42,23 +42,21 @@ export async function googlePlayAccess(env: Env, owner: AuthenticatedOwner, head
     LEFT JOIN LATERAL (SELECT p.expires_at, p.auto_renew, p.product_id FROM google_play_purchase p
       JOIN google_play_owner o ON o.billing_id = p.owner_id
       WHERE p.scope = config.scope AND o.effective_id = ? AND o.active AND p.granted AND NOT p.superseded AND (p.expires_at > ? OR (p.base_plan_id='' AND p.expires_at IS NULL))
-        AND (p.store_kind = 'live' OR (p.store_kind = 'test' AND EXISTS
-          (SELECT 1 FROM google_play_test_space t JOIN google_play_owner tester ON tester.billing_id = t.owner_id
-            WHERE t.scope = p.scope AND tester.effective_id = o.effective_id AND tester.active)))
+        AND p.store_kind IN ('live', 'test')
       ORDER BY p.expires_at DESC, p.token_hash LIMIT 1) g ON true`)
     .bind(owner.owner_type, owner.data_space_id, owner.owner_type, owner.data_space_id, scope, owner.session_id,
       env.GOOGLE_PLAY_PACKAGE_NAME!.trim(), playOwnerId(owner), now.toISOString())
     .first<{minimum_build: number | null; version_code: number | null; sales_enabled: boolean; metering_enabled: boolean;
       legacy: boolean; expires_at: string | null; auto_renew: boolean | null; product_id: string | null}>();
   if (!row) throw new Error("Unable to read Android access policy");
-  const licensedMetering = row.metering_enabled && !row.legacy && row.minimum_build !== null &&
+  const licensedBilling = row.metering_enabled && row.minimum_build !== null &&
     row.version_code !== null && row.version_code >= row.minimum_build;
   // New sideloaded dev clients can exercise the same limits. Only a Play-verified build can open checkout.
   const devMetering = scope === "development:google_play:com.kando.kandoApp.beta" &&
     env.ANDROID_INTEGRITY_ALLOW_DEVELOPMENT === "true" && headers?.get("X-Play-Dev-Metering") === "1" &&
-    !row.legacy && row.version_code === null && (row.minimum_build === null || row.metering_enabled);
-  const metered = licensedMetering || devMetering;
-  const canPurchase = Boolean(licensedMetering && row.sales_enabled && !row.product_id);
+    row.version_code === null && (row.minimum_build === null || row.metering_enabled);
+  const metered = !row.legacy && (licensedBilling || devMetering);
+  const canPurchase = Boolean(licensedBilling && row.sales_enabled && !row.product_id);
   return {
     access_policy: row.legacy ? "legacy_free" : metered ? "metered" : "free_launch",
     verified_build: row.version_code, sales_available: canPurchase,

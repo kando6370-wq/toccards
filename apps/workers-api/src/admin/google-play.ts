@@ -50,8 +50,7 @@ async function orders(c: Context<AdminBindings>, exporting: boolean) {
   const summary=await db.prepare(`SELECT COUNT(*)::int AS total,
     COUNT(DISTINCT p.chain_id) FILTER (WHERE p.granted AND NOT p.superseded AND (p.expires_at>? OR (p.base_plan_id='' AND p.expires_at IS NULL))
       AND EXISTS (SELECT 1 FROM google_play_owner b WHERE b.billing_id=p.owner_id AND b.active)
-      AND (p.store_kind='live' OR EXISTS (SELECT 1 FROM google_play_test_space t JOIN google_play_owner tester ON tester.billing_id=t.owner_id
-        JOIN google_play_owner b ON b.effective_id=tester.effective_id WHERE t.scope=p.scope AND b.billing_id=p.owner_id AND tester.active)))::int AS active_chains,
+      AND p.store_kind=o.store_kind)::int AS active_chains,
     COUNT(DISTINCT o.order_id) FILTER(WHERE e.kind IS NOT NULL)::int AS order_count,
     SUM(e.usd_micros) FILTER(WHERE e.kind='charge') AS gross_usd_micros,SUM(e.usd_micros) FILTER(WHERE e.kind='refund') AS refund_usd_micros,
     SUM(CASE WHEN e.kind='refund' THEN -e.usd_micros ELSE e.usd_micros END) AS net_usd_micros,

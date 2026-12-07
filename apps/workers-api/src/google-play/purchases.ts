@@ -117,11 +117,8 @@ export async function syncPurchase(env: Env, scope: string, token: string, expec
         (expectedOwner && expectedOwner !== effectiveOwner) || [held.store_kind, predecessor?.store_kind].some(k => k && k !== purchase.store)) {
       throw new PlayError("GOOGLE_PLAY_OWNER_CONFLICT", 403);
     }
-    const eligibleTest = purchase.store === "live" || Boolean(await db.prepare(`SELECT 1 FROM google_play_test_space t
-      JOIN google_play_owner b ON b.billing_id=t.owner_id WHERE t.scope=? AND b.effective_id=? AND b.active`)
-      .bind(scope, effectiveOwner).first());
     const liveOwner = bindings.results.every(b => b.active);
-    const deliver = purchase.granted && !held.superseded && Boolean(liveOwner) && eligibleTest;
+    const deliver = purchase.granted && !held.superseded && liveOwner;
     const expiryMs = purchase.expires ? Date.parse(purchase.expires) : 0;
     const checkAt = new Date(Math.min(now.getTime() + (purchase.state === "PENDING" ? 60_000 : 6 * 3600_000),
       expiryMs > now.getTime() ? expiryMs : Infinity)).toISOString();
@@ -132,7 +129,7 @@ export async function syncPurchase(env: Env, scope: string, token: string, expec
       .bind(ownerId, predecessor?.chain_id ?? previousHash ?? held.chain_id, previousHash, purchase.store, purchase.state, purchase.product_id, purchase.base_plan_id,
         purchase.offer_id, purchase.expires, purchase.renew, deliver, purchase.ack, purchase.orderId, purchase.country, purchase.startedAt, stamp,
         purchase.state === "EXPIRED" || purchase.state === "REVOKED" || purchase.state === "PENDING_PURCHASE_CANCELED" ? null : needsAck ? stamp : checkAt,
-        eligibleTest ? (liveOwner ? null : "OWNER_DELETED") : "TEST_SPACE_NOT_APPROVED", scope, hash, lease, ownerId)];
+        liveOwner ? null : "OWNER_DELETED", scope, hash, lease, ownerId)];
     // Save all known order IDs before a later renewal changes the latest successful order.
     for (const id of purchase.orderIds) updates.push(db.prepare(`INSERT INTO google_play_order(scope,store_kind,order_id,token_hash,owner_id,product_id,base_plan_id,country)
       SELECT scope,store_kind,?,token_hash,owner_id,product_id,base_plan_id,country FROM google_play_purchase WHERE scope=? AND token_hash=? AND lease_id=?
@@ -152,7 +149,6 @@ export async function syncPurchase(env: Env, scope: string, token: string, expec
       await db.prepare(`UPDATE google_play_purchase SET acknowledgement='ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED',next_check_at=? WHERE scope=? AND token_hash=? AND lease_id=?`)
         .bind(checkAt, scope, hash, lease).run();
     }
-    if (!eligibleTest && expectedOwner) throw new PlayError("GOOGLE_PLAY_TEST_SPACE_REQUIRED", 403);
     return { state: purchase.state, premium: delivered, expires_at: purchase.expires, auto_renew: purchase.renew };
   } catch (error) {
     const cause = error instanceof PlayError ? error : error instanceof Error && error.message === "GOOGLE_PLAY_OWNER_CONFLICT"

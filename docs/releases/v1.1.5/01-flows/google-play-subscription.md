@@ -26,9 +26,9 @@
 
 | 人群 | 扫描和资产 | 付费入口与恢复 |
 |---|---|---|
-| T0 前已存在且能由服务端确认的 Android 数据空间 | 建议保留该空间已有免费首版能力，升级后继续可用。历史收藏、文件夹、价格和扫描记录可读。 | 不向已经拥有相同能力的空间展示订阅。老游客按可核验的本端游客空间保留，在既有同端登录迁移中幂等承接资格。删号后重注或无法关联的重装游客按新空间处理，并提前说明。 |
+| T0 前已存在且能由服务端确认的 Android 数据空间 | 建议保留该空间已有免费首版能力，升级后继续可用。历史收藏、文件夹、价格和扫描记录可读。 | 存量免费用户直接进入首页。在可信计费包且已开放新售时，可从 Profile 的 PRO 入口自愿订阅或点 Restore 恢复，原有免费能力持续有效。老游客按可核验的本端游客空间保留，在既有同端登录迁移中幂等承接资格。删号后重注或无法关联的重装游客按新空间处理，并提前说明。 |
 | T0 后仍使用原免费制品的用户 | 保留该制品已发布的免费合同。进入新计费制品后按服务端确定的批次执行。 | 老包继续能识别、确认及收藏，无需理解新收费错误。首发建议保持旧包可用，后续停止支持须单独评审。 |
-| 新版、新空间、未订阅 | 建议累计 10 次免费扫描，免费文件夹总数 2 个（含默认夹），可查基础 90 天历史。Portfolio / 单卡 Performance、扩展历史、继续建夹和超额扫描可触发订阅。已有资产照常读取、整理或删除。 | 在 Profile、已有 Premium 入口或受限动作展示 Page/Modal，可关闭继续免费使用。建议游客可体验免费功能，首次购买前登录或注册一个 Android 平台账号，避免丢单。 |
+| 新版、新空间、未订阅 | 建议累计 10 次免费扫描，免费文件夹总数 2 个（含默认夹），可查基础 90 天历史。Portfolio / 单卡 Performance、扩展历史、继续建夹和超额扫描可触发订阅。已有资产照常读取、整理或删除。 | 在 Profile、已有 Premium 入口或受限动作展示 Page/Modal，可关闭继续免费使用。游客和注册账号都可购买，权益绑定付款时使用的 Android 空间。 |
 | 新版且 Google 权益有效 | 解锁无限扫描、更多文件夹、Performance 和扩展历史。扫描仍使用现有活动队列。 | Profile 的 SUBSCRIBE 区域仅显示 Restore。到期仅对之后的受限动作执行免费策略，已有超额文件夹和卡片继续可访问。 |
 | iOS 原有用户 | 现有 iOS 免费扫描、文件夹、历史范围和 Apple Premium 判断维持现行合同。 | 原 StoreKit 购买、试用、终身、Restore、启动门禁、动态配置与 Apple 账户管理全链回归。Android 购买或退款只改变 Android 权益。 |
 
@@ -41,7 +41,7 @@
 **商品建议。** 一个自动续订商品（示例 `premium`）映射 `performance_pro`，下挂 `monthly`、`yearly` 两个基础方案。可选 `intro-7d` 作为月方案的合资格优惠，运营决定是否首发启用。周付、终身、预付、分期和 App 内主动换档留待另次产品决策。选定一个已生效计划后在 Google Play 管理现有订阅，避免再买一份。发生 Play 侧替换或重新订阅时，服务端仍能处理新旧 Token。以下 `US$4.99/月`、`US$39.99/年`、7 天均为原型示例。正式金额、地区、续费周期与资格取自商店。[商品配置][console] · [基础方案和优惠][sub]
 
 1. **进入付费页。** 服务端返回本端策略、已批准并启用的 Page 或 Modal。App 读取 Google `ProductDetails`，将 `(productId, basePlanId, offerId)` 与当前用户可购买的项目求交。展示本地货币、每期实扣金额、周期、自动续订、取消入口和适用的试用转正条款。点击前刷新选择，取该项的 `offerToken`。资格或价格有变时重新展示并让用户再次确认。目录/网络异常时提供重试和返回，避免用缓存报价启动付款。[接入说明][integrate] · [订阅展示政策][policy]
-2. **购买。** 用户登录 Android 空间后，服务端给出不含邮箱或明文 UID 的稳定混淆账号标识（可采用带服务器密钥的 HMAC，最长 64 字符）。带入 Billing 流程并呼出 Google Play 系统确认页。用户取消返回原页面。`PENDING` 显示“等待付款”，`PURCHASED` 把 token 交给服务端验单。App 杀进程或支付后网络中断，重新进入前台查询现有购买并补交，显示“同步中”，避免重复扣款。[购买集成][integrate]
+2. **购买。** 建立游客或注册账号的 Android 会话后，服务端给出不含邮箱或明文 UID 的稳定混淆账号标识（可采用带服务器密钥的 HMAC，最长 64 字符）。带入 Billing 流程并呼出 Google Play 系统确认页。用户取消返回原页面。`PENDING` 显示“等待付款”，`PURCHASED` 把 token 交给服务端验单。App 杀进程或支付后网络中断，重新进入前台查询现有购买并补交，显示“同步中”，避免重复扣款。[购买集成][integrate]
 3. **验单与确认。** 服务端按配置里的 package 调 `purchases.subscriptionsv2.get`，核对准入方案、行项、支付状态、到期、测试属性及 `obfuscatedExternalAccountId` 与当前 Android owner。事务中幂等绑定购买链、发放本端权益、写确认待办。提交后仅由服务端调用 `purchases.subscriptions.acknowledge` 确认需确认的新购买，读取 `acknowledgementState` 处理超时重试。普通续费复用已确认购买。自动续订首次购买的三天期限从成功购买起算。测试交易窗口更短。App 不再抢先确认 Android 交易，iOS 的 `completePurchase` 流程照常。正式扣款金额走独立订单查询，取价失败不阻断已验证权益与确认。[订阅生命周期][life] · [购买资源][v2]
 4. **恢复与归属。** Profile 提供 Restore。已登录用户可从账号详情页进入 Google Play 管理订阅。登录同一 Android 账号、使用原 Play 账号，在重装/新机上查询当前持有的订阅，服务端重新验证。已有链只发给已绑 owner。无匹配结果提示检查两边账号。已绑定其他空间时阻断转移并提供支持。外部重新订阅、RTDN 先到或缺少混淆账号时，优先核对经 Google 返回的关联证据和既有绑定。端外到期后重新订阅应在确认前读取 `outOfAppPurchaseContext.expiredPurchaseToken` 和 `expiredExternalAccountIdentifiers`。临时缺证进入待认领队列并在确认时限前告警。若服务端最终判定本笔新购买无法履约，经核实确属该包和本笔交易后，按 Google 的拒绝履约规则立即全额退款并撤销，记录结果。第一个实现版本可将此动作交由具权限运营人员在 Play Console 处理，并由服务端重新查询、留痕。单个客户端提交他人 token 的冲突只能拒绝该客户端请求，原持有人已交付的购买继续有效。切换账号清空本地权益和购买队列的展示上下文。删号不能代用户取消商店续订，删除流程先给管理入口（对应 package 和 subscriptionId 的 Play 订阅管理深链，必要时回到订阅中心），允许继续删号，禁止旧 token 自动授权给新一代账号。[账号标识与生命周期][v2] · [管理订阅][sub]
 
@@ -80,7 +80,7 @@
 
 **补账。** 定时回扫待确认、临近到期、失败与活跃链。订阅到期后，Google 提供最长 60 天的 token 查询窗口。到期前后及时保存必要订单事实，超出窗口后按已存订单号和财务报告核查。用 `lineItems[].latestSuccessfulOrderId` 找到当前行项最近成功订单，按完整 ID 调 `orders.get`。扣款归日取 `orderHistory.processedEvent.eventTime`，全额或部分退款分别核对 `refundEvent`、成功的 `partialRefundEvents[]` 及其 `refundDetails.total`。先部分后全退时按实际退款余额核对，累计退款上限为该订单实付。多期续费的空档从 Play 销售报告补齐缺失的 orderId，再逐笔回查。作废购买用 `purchases.voidedpurchases.list(type=1)` 分页、带重叠水位回查可查询窗口（最多近 30 天），更早以订单和财务报告复核。每日做已知交易差异清单，每月与财务结算报告核对手续费、税、退款、币种和到账期，差额保留原因与处理人。[订单][orders] · [订阅行项][v2] · [作废购买][void] · [官方财务报告][reports] · [订阅生命周期][life]
 
-**环境与密钥。** 业务环境 `development / production`，Play 事实 `test / live`，发布轨道 `internal / closed / production` 是三个维度。`testPurchase` 由 Google 验单确定。尚未回查标作未知，只读收件箱可查，不能进入正式收入。即使同一正式包的 Internal 测试调用 prod API，也只能向获准测试账号发测试权益并独立报表。真实非许可测试员在测试轨道也有可能被扣款。kd201 是独立 PostgreSQL 的 Linux dev，若测试 package 在 Play 没有登记，那里只跑合同/模拟，并在正式 package 的 Internal 完成 Play 签名实测。为正式包配置一个明确的 Pub/Sub 入口，不把所有 prod 通知转发到 dev。Publisher API 服务账号与现有 Integrity、Apple 密钥隔离。密钥仅放 Worker Secret 或 Linux 私有环境。[测试说明][testing] · [E5](#e5)
+**环境与密钥。** 业务环境 `development / production`，Play 事实 `test / live`，发布轨道 `internal / closed / production` 是三个维度。`testPurchase` 由 Google 验单确定。尚未回查标作未知，只读收件箱可查，不能进入正式收入。dev 和 prod 均按 Google 验单结果向购买时绑定的 Android 游客或注册账号发放测试权益，测试订单单独统计。真实非许可测试员在测试轨道也有可能被扣款。kd201 是独立 PostgreSQL 的 Linux dev，若测试 package 在 Play 没有登记，那里只跑合同/模拟，并在正式 package 的 Internal 完成 Play 签名实测。为正式包配置一个明确的 Pub/Sub 入口，不把所有 prod 通知转发到 dev。Publisher API 服务账号与现有 Integrity、Apple 密钥隔离。密钥仅放 Worker Secret 或 Linux 私有环境。[测试说明][testing] · [E5](#e5)
 
 ## 五、Admin 怎样运营、查单和看数
 

@@ -55,7 +55,9 @@ playRoutes.get("/google-play/catalog", async c => {
   if (!isPageType(placement)) return c.json(failure("VALIDATION_ERROR"), 422);
   const scope = googlePlayScope(c.env), owner = c.get("owner");
   const policy = await googlePlayAccess(c.env, owner, c.req.raw.headers);
-  if (!scope || (policy.access_policy !== "metered" && (policy.access_policy === "legacy_free" || c.req.query("presentation") !== "1"))) return c.json({ success: true, data: { status: "not_applicable", config: null, products: [] } });
+  const showPlans = policy.access_policy === "metered" || (c.req.query("presentation") === "1" &&
+    (policy.access_policy === "free_launch" || policy.can_purchase));
+  if (!scope || !showPlans) return c.json({ success: true, data: { status: "not_applicable", config: null, products: [] } });
   const [active, config, approvedRows] = await Promise.all([
     c.env.DB.prepare(`SELECT a.revision AS selection_revision,c.id,c.revision,c.body FROM subscription_display_active a
       LEFT JOIN subscription_display_config c ON c.scope=a.scope AND c.page_type=a.page_type AND c.id=a.config_id
