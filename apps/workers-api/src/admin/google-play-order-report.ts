@@ -34,7 +34,11 @@ export const PLAY_BILLING_ORDER_SQL = `WITH report_scope AS (SELECT ?::text AS s
   WINDOW history AS (PARTITION BY o.store_kind, p.chain_id ORDER BY e.paid_at NULLS LAST, o.order_id ROWS UNBOUNDED PRECEDING)
 )
 SELECT o.order_id AS id, 'Android' AS platform, o.owner_id AS uid, o.original_transaction_id, o.order_id, o.country,
-  installation.install_time,
+  CASE WHEN o.owner_id LIKE 'guest:%' THEN (
+    SELECT install.first_seen_at FROM anonymous_account guest
+    JOIN app_installation install ON install.installation_id = guest.device_id AND install.platform = 'Android'
+    WHERE guest.id = substr(o.owner_id, 7) AND guest.platform = 'android'
+  ) ELSE installation.install_time END AS install_time,
   COALESCE(o.refunded_at, o.paid_at, o.period_start) AS order_time,
   ${PLAY_ORDER_SKU_SQL} AS sku,
   CASE WHEN o.full_refund OR (o.refunded_at IS NOT NULL AND o.unknown_refunds = 0 AND o.refund_micros >= o.paid_micros) THEN 'refunded'
