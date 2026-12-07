@@ -420,7 +420,7 @@
   {
     "path": "/blog/mickey-mantle-rookie-card-value",
     "title": "Mickey Mantle Rookie Card Value Guide | CardScanFox",
-    "description": "Identify the 1951 Bowman Mickey Mantle rookie card, separate it from the 1952 Topps #311, and compare value by condition, grade, and dated market evidence.",
+    "description": "Mickey Mantle rookie card value depends on the 1951 Bowman or 1952 Topps printing, condition, grade and dated market evidence.",
     "h1": "Mickey Mantle rookie card value guide",
     "author": "CardScanFox",
     "file": "mickey-mantle-rookie-card-value.md",
@@ -1394,5 +1394,27 @@
     ],
     "showDescription": false,
     "updatedAt": "2026-11-30"
+  },
+  {
+    "path": "/blog/what-does-psa-10-mean",
+    "title": "What Does PSA 10 Mean? Gem Mint vs PSA 9 | CardScanFox",
+    "description": "What does psa 10 mean? Learn how PSA 10 Gem Mint differs from PSA 9 Mint and why population and demand can widen the price spread.",
+    "h1": "What does psa 10 mean?",
+    "author": "CardScanFox",
+    "file": "what-does-psa-10-mean.md",
+    "published": true,
+    "category": "values",
+    "publishedAt": "2026-12-07",
+    "updatedAt": "2026-12-07",
+    "sources": [
+      {
+        "label": "PSA: grading standards",
+        "url": "https://www.psacard.com/gradingstandards"
+      },
+      {
+        "label": "PSA: population report",
+        "url": "https://www.psacard.com/pop"
+      }
+    ]
   }
 ]

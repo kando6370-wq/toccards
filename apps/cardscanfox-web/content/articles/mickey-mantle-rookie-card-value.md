@@ -1,4 +1,4 @@
-Mickey Mantle card value depends on the year, set, card number, authenticity, condition, and grade. The phrase “Mickey Mantle rookie card” is also used for two different cards, so identification comes before pricing.
+Mickey Mantle rookie card value depends on the year, set, card number, authenticity, condition, and grade. The phrase “Mickey Mantle rookie card” is also used for two different cards, so identification comes before pricing.
 
 ## Comparing December auction results
 
@@ -26,6 +26,17 @@ The main value factors are:
 - **Condition.** Creases, paper loss, stains, centering, surface wear, and rounded corners can move a card across several value bands.
 - **Grade.** Compare the same grading company and grade whenever possible.
 - **Eye appeal.** Two cards with the same numeric grade can attract different offers because centering and surface presentation are not identical.
+
+## Year, grade, and price tiers
+
+Use these tiers as a way to organize comparable sales. They are not live quotes or a promise for every copy.
+
+| Year and card | Lower grade or damaged copy | Mid-grade copy | High grade or exceptional copy |
+| --- | --- | --- | --- |
+| 1951 Bowman #253 | **USD 18,910** — PSA Good 2, Heritage Auctions, **October 25, 2026**. This is the only dated 1951 Bowman sale in the cited sources. | **No dated PSA 5–6 result in the cited sources.** Do not turn the Good 2 sale into a mid-grade estimate. | **No dated PSA 7+ result in the cited sources.** Verify an exact grade and sale before assigning a high-grade figure. |
+| 1952 Topps #311 | **USD 28,690–45,650** — PSA grades 1–2, sales on **September 25, 2025** and **July 24, 2025**. | **USD 126,000–153,100** — PSA 5–6, sales on **August 13, 2023** and **March 8, 2025**. | **USD 246,000–1,560,000** — PSA 7–8, sales on **December 2, 2023** and **February 28, 2022**. |
+
+For any tier, inspect centering on both sides, corner wear, edge chipping, surface scratches, creases, and paper loss. A reprint, proxy, trimmed card, recolored card, or altered stock should stay out of the same comparison set as an original. Read the holder label and certification details for a graded card, and compare the reverse design, stock, print quality, and dimensions when a card is raw. If evidence is missing, keep the price comparison unresolved instead of filling the gap with another year or grade.
 
 ## How to identify the card before pricing it
 
