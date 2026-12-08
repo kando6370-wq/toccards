@@ -206,7 +206,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         purchaseLabel = 'TRY FOR FREE';
       }
     } else if (_play && selectedCard != null && playPolicy?.sales != true) {
-      purchaseLabel = playPolicy?.package != null && playPolicy?.verifiedBuild == null
+      purchaseLabel =
+          playPolicy?.package != null && playPolicy?.verifiedBuild == null
           ? 'Google Play verification required'
           : 'New subscriptions unavailable';
     }
@@ -220,6 +221,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
               selectedCard?.product.isTrialProduct == true;
     final billingNote = _play && selectedCard != null
         ? [
+            if (playPolicy?.legacyFree == true)
+              'Your existing free features stay available without a subscription.',
             if (!selectedCard.copy.autoBillingNote &&
                 selectedCard.billingNote.trim().isNotEmpty)
               selectedCard.billingNote,
@@ -282,7 +285,6 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
               type: SubscriptionRestoreResultType.notFound,
             );
           case SubscriptionResultEvent.restoreFailed:
-            if (_play && next.errorMessage == playTestSpaceRequiredMessage) break;
             showSubscriptionRestoreResult(
               context,
               type: SubscriptionRestoreResultType.failed,
@@ -438,7 +440,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                     : const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
               ),
               child:
-                  (!showOfflineFallback && loading && (!_play || display?.config == null)) ||
+                  (!showOfflineFallback &&
+                          loading &&
+                          (!_play || display?.config == null)) ||
                       state.isPurchasing ||
                       (display?.isVerifying ?? false)
                   ? const SizedBox.square(

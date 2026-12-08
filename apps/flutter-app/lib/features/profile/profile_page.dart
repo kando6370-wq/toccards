@@ -179,49 +179,43 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
     final session = widget.authState.session;
     final subscription = ref.watch(subscriptionControllerProvider);
     final isAndroid = ref.watch(appCommercialPolicyProvider).isAndroid;
-    final play = isAndroid ? ref.watch(playPolicyProvider).current : null;
-    final usesSubscription =
-        !isAndroid || play?.legacyFree != true || play?.premium == true;
-    if (usesSubscription) {
-      ref.listen(subscriptionControllerProvider, (previous, next) {
-        if (next.resultEventCount != previous?.resultEventCount &&
-            next.restoreSource == SubscriptionRestoreSource.profile &&
-            context.mounted) {
-          switch (next.resultEvent) {
-            case SubscriptionResultEvent.restoreSuccess:
-              showSubscriptionRestoreResult(
-                context,
-                type: SubscriptionRestoreResultType.premiumRestored,
-              );
-            case SubscriptionResultEvent.restoreNotFound:
-              showSubscriptionRestoreResult(
-                context,
-                type: SubscriptionRestoreResultType.notFound,
-              );
-            case SubscriptionResultEvent.restoreFailed:
-              if (isAndroid && next.errorMessage == playTestSpaceRequiredMessage) break;
-              showSubscriptionRestoreResult(
-                context,
-                type: SubscriptionRestoreResultType.failed,
-              );
-            case SubscriptionResultEvent.purchaseSuccess ||
-                SubscriptionResultEvent.externalPremium ||
-                null:
-              break;
-          }
+    ref.listen(subscriptionControllerProvider, (previous, next) {
+      if (next.resultEventCount != previous?.resultEventCount &&
+          next.restoreSource == SubscriptionRestoreSource.profile &&
+          context.mounted) {
+        switch (next.resultEvent) {
+          case SubscriptionResultEvent.restoreSuccess:
+            showSubscriptionRestoreResult(
+              context,
+              type: SubscriptionRestoreResultType.premiumRestored,
+            );
+          case SubscriptionResultEvent.restoreNotFound:
+            showSubscriptionRestoreResult(
+              context,
+              type: SubscriptionRestoreResultType.notFound,
+            );
+          case SubscriptionResultEvent.restoreFailed:
+            showSubscriptionRestoreResult(
+              context,
+              type: SubscriptionRestoreResultType.failed,
+            );
+          case SubscriptionResultEvent.purchaseSuccess ||
+              SubscriptionResultEvent.externalPremium ||
+              null:
+            break;
         }
-        if (next.errorMessage != null &&
-            next.errorMessage != previous?.errorMessage &&
-            context.mounted &&
-            (!isAndroid || ModalRoute.of(context)?.isCurrent == true)) {
-          showKandoTopToast(
-            context,
-            message: next.errorMessage!,
-            type: KandoTopToastType.failure,
-          );
-        }
-      });
-    }
+      }
+      if (next.errorMessage != null &&
+          next.errorMessage != previous?.errorMessage &&
+          context.mounted &&
+          (!isAndroid || ModalRoute.of(context)?.isCurrent == true)) {
+        showKandoTopToast(
+          context,
+          message: next.errorMessage!,
+          type: KandoTopToastType.failure,
+        );
+      }
+    });
     final isUser = session?.ownerType == OwnerType.user;
     final emailText = session?.email ?? 'Unknown email';
     final userIdText = session?.userId ?? 'Unknown user';
@@ -283,25 +277,23 @@ class _ProfileContentState extends ConsumerState<_ProfileContent> {
                   ],
                 ),
               const SizedBox(height: 24),
-              if (usesSubscription) ...[
-                _SectionLabel('Subscribe'),
-                _MenuCard(
-                  children: [
-                    _MenuRow(
-                      icon: Icons.restore,
-                      label: 'Restore',
-                      onTap: subscription.isLoading
-                          ? null
-                          : () => ref
-                                .read(subscriptionControllerProvider.notifier)
-                                .restore(
-                                  source: SubscriptionRestoreSource.profile,
-                                ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-              ],
+              _SectionLabel('Subscribe'),
+              _MenuCard(
+                children: [
+                  _MenuRow(
+                    icon: Icons.restore,
+                    label: 'Restore',
+                    onTap: subscription.isLoading
+                        ? null
+                        : () => ref
+                              .read(subscriptionControllerProvider.notifier)
+                              .restore(
+                                source: SubscriptionRestoreSource.profile,
+                              ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
               _SectionLabel('Support'),
               _MenuCard(
                 children: [
