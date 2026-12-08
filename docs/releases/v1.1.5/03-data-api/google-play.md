@@ -32,6 +32,10 @@ kd201 从 dev Pub/Sub 订阅拉取。使用推送的环境通过 `POST /api/v1/g
 
 登录 dev Admin 后，清空“环境”并点击“查询”显示 9 条退款／作废，选择“通道测试”后为 0 条。kd201 按 beta 包只读核对，9 条均来自 `voided-purchases`，实时主题为 0 条。北京时间 14:24 回查，kd201 已验单并记录同一笔 `cardai-dev-weekly-auto-v2` 测试订阅的首期订单（14:14:48）和首次续费订单（14:19:53）。按购买标识或订单号匹配，两笔订单对应的实时通知均为 0 条，官方通道测试的消息 ID 仍待取得。
 
+**2026-12-08 切换 kd201 拉取后的实测。** 修复 `778fff50` 已由 `codex/dev-andriod-subscribe` 推送并快进合入 `dev`。Google Cloud 回读原订阅 `play-rtdn-dev-push` 的传送类型为「拉取」，消息保留 7 天。北京时间 15:50 在 kd201 核对 release `branch-dev-778fff505186-20261208154608`、manifest 及 watcher 的 `last-deployed-sha`。API、数据库均健康，运行 API 的 SHA-256 和 11 个 Admin HTML/JS/CSS 文件与该 release 一致。迁移预检 `pendingMigrations=[]`。本地 Workers 994 项、Admin 104 项测试通过。
+
+运行中的 API 已加载 dev 订阅并向 Pub/Sub 拉取，Google 返回 HTTP 403。使用同一服务账号对该订阅执行 `testIamPermissions`，响应中没有 `pubsub.subscriptions.consume`。Play Console 发送官方测试通知仍提示「无法发送测试通知」。当前操作账号无权查看主题策略，Google Play 发布身份的有效权限仍需管理员核对。部署后在 dev Admin 清空筛选，9 条均为退款／作废，选择「通道测试」得到 0 条；与 dev PostgreSQL 按 beta 包、topic 的只读计数一致。正式验收仍需一条官方测试消息和一条能匹配订单的首购或续费通知。
+
 ### dev 周订阅与年订阅（2026-12-02）
 
 Google Play 回读 `com.kando.kandoApp.beta` 的 `cardai.dev`，`cardai-dev-weekly-auto-v2` 为 `ACTIVE / P1W`，`cardai-dev-yearly-auto-v2` 为 `ACTIVE / P1Y`。美国区分别为每周 USD 4.99、每年 USD 69.99。旧的两个 `-auto` 方案均为 `INACTIVE / P1M`。其他地区以 Play 设备报价为准。
