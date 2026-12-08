@@ -12,6 +12,7 @@ import 'package:kando_app/shared/currency/currency.dart';
 import 'package:kando_app/shared/portfolio/portfolio_api_client.dart';
 import 'package:kando_app/shared/portfolio/pending_collection.dart';
 import 'package:kando_app/shared/portfolio/portfolio_providers.dart';
+import 'package:kando_app/shared/ui/collection_bulk_actions.dart';
 import 'package:kando_app/shared/ui/kando_modal.dart';
 import 'package:kando_app/shared/ui/kando_style.dart';
 import 'package:kando_app/shared/ui/load_state.dart';
@@ -3545,37 +3546,98 @@ class _AddCollectionItemSheet extends ConsumerWidget {
           ),
           if (onAddAll != null && onDeleteAll != null) ...[
             const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    key: const Key('pending-collection-add-all'),
-                    onPressed: actionsEnabled ? onAddAll : null,
-                    child: Text(batchProgressText ?? 'ADD ALL CARDS'),
-                  ),
+            CollectionBulkActions(
+              add: OutlinedButton(
+                key: const Key('pending-collection-add-all'),
+                onPressed: actionsEnabled ? onAddAll : null,
+                child: Text(batchProgressText ?? 'ADD ALL CARDS'),
+              ),
+              delete: OutlinedButton(
+                key: const Key('pending-collection-delete-all'),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton(
-                    key: const Key('pending-collection-delete-all'),
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                    onPressed: actionsEnabled ? onDeleteAll : null,
-                    child: const FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        'DELETE ALL CARDS',
-                        maxLines: 1,
-                        softWrap: false,
-                      ),
-                    ),
-                  ),
+                onPressed: actionsEnabled ? onDeleteAll : null,
+                child: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('DELETE ALL CARDS', maxLines: 1, softWrap: false),
                 ),
-              ],
+              ),
             ),
           ],
         ],
+      ),
+    );
+
+    final scrollHeader = android && topContent != null;
+    final headerMargin = scrollHeader ? 0.0 : 20.0;
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(headerMargin, 18, headerMargin, 16),
+      child: _CollectionItemSheetHeader(
+        useQuickCollectionController: useQuickCollectionController,
+        portfolioAction: InkWell(
+          key: const Key('card-detail-add-item-portfolio'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: actionsEnabled
+              ? () async {
+                  final options = [
+                    for (final folder in state.detail.portfolioFolders)
+                      folder.name,
+                  ];
+                  final next = await _showChoiceSheet(
+                    context,
+                    title: 'Portfolio',
+                    selected: draft.portfolioName,
+                    options: options,
+                  );
+                  if (next != null) {
+                    if (useQuickCollectionController) {
+                      final folderId = state.detail.portfolioFolders
+                          .where((folder) => folder.name == next)
+                          .firstOrNull
+                          ?.id;
+                      if (folderId != null) {
+                        ref
+                            .read(selectedPortfolioFolderProvider.notifier)
+                            .select(folderId);
+                      }
+                    }
+                    controller.updateCollectionItemDraft(portfolioName: next);
+                  }
+                }
+              : null,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 4,
+              right: useQuickCollectionController ? 0 : 4,
+              top: 2,
+              bottom: 2,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    'Adding to ${draft.portfolioName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      height: 24 / 16,
+                      color: KandoColors.accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 20,
+                  color: KandoColors.accent,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
 
@@ -3592,98 +3654,53 @@ class _AddCollectionItemSheet extends ConsumerWidget {
             const SizedBox(height: 12),
             const _QuickCollectionReviewHandle(),
             if (topContent != null) topContent!,
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-              child: _CollectionItemSheetHeader(
-                useQuickCollectionController: useQuickCollectionController,
-                portfolioAction: InkWell(
-                  key: const Key('card-detail-add-item-portfolio'),
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: actionsEnabled
-                      ? () async {
-                          final options = [
-                            for (final folder in state.detail.portfolioFolders)
-                              folder.name,
-                          ];
-                          final next = await _showChoiceSheet(
-                            context,
-                            title: 'Portfolio',
-                            selected: draft.portfolioName,
-                            options: options,
-                          );
-                          if (next != null) {
-                            if (useQuickCollectionController) {
-                              final folderId = state.detail.portfolioFolders
-                                  .where((folder) => folder.name == next)
-                                  .firstOrNull
-                                  ?.id;
-                              if (folderId != null) {
-                                ref
-                                    .read(
-                                      selectedPortfolioFolderProvider.notifier,
-                                    )
-                                    .select(folderId);
-                              }
-                            }
-                            controller.updateCollectionItemDraft(
-                              portfolioName: next,
-                            );
-                          }
-                        }
-                      : null,
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      left: 4,
-                      right: useQuickCollectionController ? 0 : 4,
-                      top: 2,
-                      bottom: 2,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'Adding to ${draft.portfolioName}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              height: 24 / 16,
-                              color: KandoColors.accent,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          size: 20,
-                          color: KandoColors.accent,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            if (!scrollHeader) header,
             Expanded(
               child: Builder(
                 builder: (context) {
                   final inset = MediaQuery.viewInsetsOf(context).bottom;
-                  return _KeyboardAwareCollectionItemScroll(
+                  final batchKeyboard = scrollHeader && inset > 0;
+                  final editor = _KeyboardAwareCollectionItemScroll(
                     keyboardInset: keepActionsFixedOnKeyboard || android
                         ? inset
-                        : 0.0,
-                    viewportBottomInset: keepActionsFixedOnKeyboard
-                        ? inset
-                        : 0.0,
-                    child: scrollContent,
+                        : 0,
+                    viewportBottomInset:
+                        keepActionsFixedOnKeyboard && !scrollHeader ? inset : 0,
+                    child: scrollHeader
+                        ? Column(children: [header, scrollContent])
+                        : scrollContent,
+                  );
+                  return Padding(
+                    padding: EdgeInsets.only(bottom: batchKeyboard ? inset : 0),
+                    child: LayoutBuilder(
+                      builder: (context, space) => Column(
+                        children: [
+                          Expanded(child: editor),
+                          if (batchKeyboard)
+                            // Keep room for the active field; all actions can still be scrolled into view.
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxHeight: space.maxHeight / 2,
+                              ),
+                              child: SingleChildScrollView(
+                                reverse: true,
+                                child: footerContent,
+                              ),
+                            )
+                          else
+                            _KeyboardAwareCollectionItemFooter(
+                              moveAboveKeyboard:
+                                  keepActionsFixedOnKeyboard &&
+                                  android &&
+                                  !scrollHeader,
+                              child: footerContent,
+                            ),
+                        ],
+                      ),
+                    ),
                   );
                 },
               ),
-            ),
-            _KeyboardAwareCollectionItemFooter(
-              moveAboveKeyboard: keepActionsFixedOnKeyboard && android,
-              child: footerContent,
             ),
           ],
         ),

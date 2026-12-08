@@ -525,10 +525,49 @@ class _UpgradeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final largeText =
+        Theme.of(context).platform == TargetPlatform.android &&
+        MediaQuery.textScalerOf(context).scale(20) > 20;
+    const title = Text(
+      'Upgrade to Pro',
+      style: TextStyle(
+        color: Color(0xFFE3E3D6),
+        fontFamily: 'Fraunces',
+        fontSize: 20,
+        fontWeight: FontWeight.w600,
+        height: 26 / 20,
+      ),
+    );
+    const description = Text(
+      'Unlock the full potential of your collection.',
+      style: TextStyle(
+        color: KandoColors.mutedText,
+        fontSize: 11,
+        height: 14 / 11,
+      ),
+    );
+    final action = Container(
+      width: 152,
+      height: largeText ? null : 36,
+      constraints: const BoxConstraints(minHeight: 36),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: KandoColors.accent,
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: const Text(
+        'Upgrade Now',
+        style: TextStyle(
+          color: KandoColors.primaryOnDefault,
+          fontSize: 13,
+          height: 16 / 13,
+        ),
+      ),
+    );
     return SizedBox(
       key: const Key('profile-upgrade-banner'),
       width: double.infinity,
-      height: 152,
+      height: largeText ? null : 152,
       child: Semantics(
         button: true,
         child: GestureDetector(
@@ -571,54 +610,30 @@ class _UpgradeBanner extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const Positioned(
-                    left: 25,
-                    top: 25,
-                    child: Text(
-                      'Upgrade to Pro',
-                      style: TextStyle(
-                        color: Color(0xFFE3E3D6),
-                        fontFamily: 'Fraunces',
-                        fontSize: 20,
-                        fontWeight: FontWeight.w600,
-                        height: 26 / 20,
+                  if (largeText)
+                    Padding(
+                      padding: const EdgeInsets.all(25),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          title,
+                          const SizedBox(height: 4),
+                          description,
+                          const SizedBox(height: 12),
+                          action,
+                        ],
                       ),
+                    )
+                  else ...[
+                    const Positioned(left: 25, top: 25, child: title),
+                    const Positioned(
+                      left: 25,
+                      top: 55,
+                      width: 155,
+                      child: description,
                     ),
-                  ),
-                  const Positioned(
-                    left: 25,
-                    top: 55,
-                    width: 155,
-                    child: Text(
-                      'Unlock the full potential of your collection.',
-                      style: TextStyle(
-                        color: KandoColors.mutedText,
-                        fontSize: 11,
-                        height: 14 / 11,
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 25,
-                    bottom: 25,
-                    child: Container(
-                      width: 152,
-                      height: 36,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: KandoColors.accent,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: const Text(
-                        'Upgrade Now',
-                        style: TextStyle(
-                          color: KandoColors.primaryOnDefault,
-                          fontSize: 13,
-                          height: 16 / 13,
-                        ),
-                      ),
-                    ),
-                  ),
+                    Positioned(left: 25, bottom: 25, child: action),
+                  ],
                 ],
               ),
             ),

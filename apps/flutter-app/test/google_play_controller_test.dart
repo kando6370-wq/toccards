@@ -37,6 +37,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'subscription_display_fixtures.dart' show displayCopyDto, displayDto;
 import 'support/home_fixture_asset_bundle.dart';
 import 'support/in_memory_auth_storage.dart';
+import 'support/load_inter_fonts.dart';
 import 'support/mock_home_repository.dart';
 
 AuthSession _session(String id, [OwnerType ownerType = OwnerType.user]) =>
@@ -149,8 +150,9 @@ class _Server implements HttpClientAdapter {
     final who = options.headers['Authorization'];
     Object? data;
     if (options.path == '/entitlements/google/play') {
-      if (policyDenial != null)
+      if (policyDenial != null) {
         return ResponseBody.fromString('', policyDenial!);
+      }
       if (policyUnavailable) return ResponseBody.fromString('', 503);
       if (who == 'Bearer second') await secondOwner.future;
       data = {
@@ -291,6 +293,7 @@ class _RevenueSink implements SubscriptionRevenueSink {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadKandoLayoutFonts);
   late ProviderContainer container;
   late _Billing billing;
   late _Server server;
@@ -633,25 +636,56 @@ void main() {
       'Android paywall keeps legal links above the system navigation buttons: sheet=$sheet',
       (tester) async {
         await openRoute(tester, location);
-        tester.view.physicalSize = const Size(360, 640);
-        final baseline = <String, double>{};
-        for (final inset in [0.0, 24.0, 48.0]) {
-          tester.view.padding = FakeViewPadding(bottom: inset);
-          tester.view.viewPadding = FakeViewPadding(bottom: inset);
-          await tester.pumpAndSettle();
-          for (final label in ['Terms of Use', 'Privacy Policy']) {
-            final link = find.text(label);
-            expect(link.hitTestable(), findsOneWidget);
-            final bottom = tester.getRect(link).bottom;
-            baseline.putIfAbsent(label, () => bottom);
-            expect(bottom, closeTo(baseline[label]! - inset, 0.1));
-            expect(bottom, lessThanOrEqualTo(640 - inset - 16));
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        for (final (size, scale) in [
+          (const Size(360, 640), 1.0),
+          (const Size(320, 568), 1.5),
+        ]) {
+          tester.view.physicalSize = size;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          final baseline = <String, double>{};
+          for (final inset in [0.0, 24.0, 48.0]) {
+            tester.view.padding = FakeViewPadding(bottom: inset);
+            tester.view.viewPadding = FakeViewPadding(bottom: inset);
+            await tester.pumpAndSettle();
+            for (final label in ['Terms of Use', 'Privacy Policy']) {
+              final link = find.text(label);
+              expect(link.hitTestable(), findsOneWidget);
+              final bottom = tester.getRect(link).bottom;
+              baseline.putIfAbsent(label, () => bottom);
+              expect(bottom, closeTo(baseline[label]! - inset, 0.1));
+              expect(bottom, lessThanOrEqualTo(size.height - inset - 16));
+            }
           }
         }
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   }
+
+  testWidgets(
+    'Android Profile upgrade copy and action stay separate with large type',
+    (tester) async {
+      await openRoute(tester);
+      tester.view.physicalSize = const Size(320, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final title = find.text('Upgrade to Pro');
+      final body = find.text('Unlock the full potential of your collection.');
+      final action = find.text('Upgrade Now');
+      expect(
+        tester.getRect(title).bottom,
+        lessThanOrEqualTo(tester.getRect(body).top),
+      );
+      expect(
+        tester.getRect(body).bottom,
+        lessThanOrEqualTo(tester.getRect(action).top),
+      );
+      expect(action.hitTestable(), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'Android loads a full fallback on cold start, while an already premium account goes home',
