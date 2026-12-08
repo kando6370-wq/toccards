@@ -25,6 +25,12 @@ Pub/Sub 推送到 `POST /api/v1/google-play/notifications`。每个环境配置 
 
 2026-12-08 本地验证使用 Node 22.23.4、测试签发的 OIDC 令牌和内存 PostgreSQL。经 Worker、Linux 网关与 API 投递的首购、续费、一次性商品和通道测试各入库一条，Admin 按消息 ID 可查。重复投递仍为一条，错误 audience 返回 401。审查覆盖了 Google 专用 HTTPS 回源、回调白名单和入库确认，Apple Sandbox 的回归通过。dev 的公网回源、Play 官方测试及真实购买由部署后按上述步骤验收。
 
+**2026-12-08 dev 部署与实测。** `codex/dev-andriod-subscribe@10922f51` 已合入 `dev@a3cae592`。kd201 watcher 发布 `branch-dev-a3cae5926d57-20261208133959`，运行 API 和 11 个 Admin 静态文件与 release 一致。API 已加载上述四项配置，内网 Google 入口对无令牌 POST 返回 401。独立 dev 回调 Worker `54537a5b-a731-4203-9aef-001a35ab5120` 承接 100% 流量。公网 Google 入口返回 `503 CALLBACK_ORIGIN_NOT_CONFIGURED`，Apple Sandbox 对空 JSON 返回 400。主机网关已同步并保留原文件，重启 `toccards-callback-gateway.service` 需要交互式管理员认证，Google 专用 HTTPS 回源仍待配置。
+
+`card dev` 已保存全部通知类别，主题为 `projects/tcg-card-2072d/topics/play-rtdn-dev`。推送订阅 `play-rtdn-dev-push` 使用无密钥身份 `card-dev-rtdn-push@tcg-card-2072d.iam.gserviceaccount.com`，保留 JSON 包装，端点与 audience 均为上述公网地址。Play 官方测试提示“无法发送测试通知”。当前 Cloud 账号无法查看该主题的 IAM 策略，需由主题管理员核对并授予 Google Play 发布身份 `roles/pubsub.publisher`。
+
+登录 dev Admin 后，清空“环境”并点击“查询”显示 9 条退款／作废，选择“通道测试”后为 0 条。kd201 按 beta 包只读核对，9 条均来自 `voided-purchases`，实时主题为 0 条。官方测试消息 ID 和真实首购／续费订单仍待取得。
+
 ### dev 周订阅与年订阅（2026-12-02）
 
 Google Play 回读 `com.kando.kandoApp.beta` 的 `cardai.dev`，`cardai-dev-weekly-auto-v2` 为 `ACTIVE / P1W`，`cardai-dev-yearly-auto-v2` 为 `ACTIVE / P1Y`。美国区分别为每周 USD 4.99、每年 USD 69.99。旧的两个 `-auto` 方案均为 `INACTIVE / P1M`。其他地区以 Play 设备报价为准。
