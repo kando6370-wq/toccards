@@ -52,15 +52,18 @@ notificationRoutes.post("/google-play/notifications", async c => {
     if (claims.email !== env.GOOGLE_PLAY_PUSH_EMAIL || claims.email_verified !== true || typeof claims.exp !== "number" || typeof claims.iat !== "number") return c.body(null, 401);
   } catch { return c.body(null, 401); }
   const envelope: unknown = await c.req.json().catch(() => null);
-  if (!isRecord(envelope) || envelope.subscription !== env.GOOGLE_PLAY_PUSH_SUBSCRIPTION || !isRecord(envelope.message)) return c.body(null, 422);
-  const msg = envelope.message;
-  if (typeof msg.messageId !== "string" || !/^[\w-]{1,128}$/.test(msg.messageId) || typeof msg.data !== "string" || msg.data.length > 65536) return c.body(null, 422);
+  if (!isRecord(envelope) || envelope.subscription !== env.GOOGLE_PLAY_PUSH_SUBSCRIPTION) return c.body(null, 422);
+  return c.body(null, await storePlayNotification(env, scope, topic, envelope.message) ? 204 : 422);
+});
+
+export async function storePlayNotification(env: Env, scope: string, topic: string, msg: unknown): Promise<boolean> {
+  if (!isRecord(msg) || typeof msg.messageId !== "string" || !/^[\w-]{1,128}$/.test(msg.messageId) || typeof msg.data !== "string" || msg.data.length > 65536) return false;
   let data: unknown;
-  try { data = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(msg.data), ch => ch.charCodeAt(0)))); } catch { return c.body(null, 422); }
-  if (!isRecord(data) || data.packageName !== env.GOOGLE_PLAY_PACKAGE_NAME || typeof data.eventTimeMillis !== "string" || !/^\d{1,13}$/.test(data.eventTimeMillis)) return c.body(null, 422);
+  try { data = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(msg.data), ch => ch.charCodeAt(0)))); } catch { return false; }
+  if (!isRecord(data) || data.packageName !== env.GOOGLE_PLAY_PACKAGE_NAME || typeof data.eventTimeMillis !== "string" || !/^\d{1,13}$/.test(data.eventTimeMillis)) return false;
   const sub = data.subscriptionNotification, voided = data.voidedPurchaseNotification, review = data.pendingRefundReviewNotification;
   const description = describeNotification(data);
-  if (!description) return c.body(null,422);
+  if (!description) return false;
   const {kind, payload} = description;
   const types = [1,2,3,4,5,6,7,8,9,10,11,12,13,17,18,19,20,21,22];
   const oneTime = data.oneTimeProductNotification;
@@ -70,7 +73,7 @@ notificationRoutes.post("/google-play/notifications", async c => {
     WHERE scope=? AND base_plan_id='' AND (?::text IS NULL OR product_id=?) LIMIT 1`).bind(scope, oneTimeToken?.sku ?? null, oneTimeToken?.sku ?? null).first();
   const processable = Boolean(admittedOneTime) || (isRecord(voided) && voided.productType === 1) || (isRecord(sub) && typeof sub.notificationType === "number" && types.includes(sub.notificationType));
   const purchase = isRecord(sub) ? sub.purchaseToken : isRecord(voided) ? voided.purchaseToken : admittedOneTime ? oneTimeToken?.purchaseToken : null;
-  if (processable && !tokenValid(purchase)) return c.body(null, 422);
+  if (processable && !tokenValid(purchase)) return false;
   const source = isRecord(voided) ? voided : isRecord(review) ? review : null;
   const order = typeof source?.orderId === "string" && source.orderId.length < 256 ? source.orderId : null;
   const now = new Date().toISOString();
@@ -80,8 +83,8 @@ notificationRoutes.post("/google-play/notifications", async c => {
       tokenValid(purchase) ? await playDigest(env, scope, "token", purchase) : null,
       tokenValid(purchase) ? await sealToken(env, scope, purchase) : null, order,
       kind === "test" ? "received_test" : processable ? "pending" : "quarantined", processable ? now : null, JSON.stringify(payload)).run();
-  return c.body(null, 204);
-});
+  return true;
+}
 
 export async function processPlayInbox(env: Env, scope: string, now: Date) {
   const db = env.DB, stamp = now.toISOString(), lease = new Date(now.getTime() + 120_000).toISOString();

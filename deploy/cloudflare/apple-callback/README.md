@@ -1,4 +1,4 @@
-# Linux dev 的 Apple Sandbox 与 Google Play 通知入口
+# Linux dev 的 Apple Sandbox 通知入口
 
 该独立 Cloudflare Worker 为 Linux dev 提供 HTTPS 回调入口。只接收 `POST /api/v1/apple/notifications/v2/sandbox` 和 `POST /api/v1/google-play/notifications`。其他路径返回 404，其他方法返回 405。签名校验、通知入库和订阅处理由 Linux 既有接口执行。
 
@@ -8,7 +8,7 @@ Apple 的现有回源使用 HTTP。Cloudflare 的 HTTPS 覆盖客户端到边缘
 
 两个入口均向各自的固定路径原样转发请求体，上限为 200,000 字节。Apple 去除所有客户端凭据。Google 仅转发 Bearer 令牌。Workers 使用 `redirect: "manual"` 并显式拒绝 3xx；该运行时不支持 Node 可用的 `redirect: "error"`。上游失败保留失败状态，连接或超时返回 502；10 秒截止时间覆盖上游响应正文。Worker 无数据库、KV、R2 绑定或 Apple 私钥。回源失败的日志只含回调路径和异常类型。
 
-Google 的公网推送端点为 `https://dev-callback.tcgcard.fun/api/v1/google-play/notifications`。在该 Worker 设置持久 Secret `GOOGLE_PLAY_CALLBACK_ORIGIN`，值为已验证的独立 HTTPS 回源域名（仅 origin）。回源缺失或使用 HTTP 时该路径返回 503。只有 Linux 收件箱返回 204 才向 Pub/Sub 确认投递，意外的 2xx 或重定向返回 502。kd201 网关、HTTPS 回源、Pub/Sub 配置和 Play 官方验收步骤见 [Google Play 订阅与对账](../../../docs/releases/v1.1.5/03-data-api/google-play.md#dev-实时通知接入与验收)。
+kd201 的 Google Play 实时通知使用出站拉取，接入步骤见 [Google Play 订阅与对账](../../../docs/releases/v1.1.5/03-data-api/google-play.md#dev-实时通知接入与验收)。以下记录仅用于辨认旧推送配置。原公网推送端点为 `https://dev-callback.tcgcard.fun/api/v1/google-play/notifications`。旧方案通过 Worker 持久 Secret `GOOGLE_PLAY_CALLBACK_ORIGIN` 指定独立的 HTTPS 回源域名（仅 origin）。回源缺失或使用 HTTP 时该路径返回 503。只有 Linux 收件箱返回 204 才向 Pub/Sub 确认投递，意外的 2xx 或重定向返回 502。
 
 在仓库根验证：
 

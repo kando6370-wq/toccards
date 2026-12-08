@@ -97,6 +97,18 @@ describe("Linux runtime configuration", () => {
       .toThrow("ANDROID_INTEGRITY_ALLOW_DEVELOPMENT must be true or false");
   });
 
+  it("enables outbound Play delivery only for an explicitly configured dev subscription", () => {
+    vi.spyOn(postgresDatabase, "createPostgresDatabase").mockReturnValue({} as postgresDatabase.PostgresDatabase);
+    expect(loadLinuxRuntime(source).playPullSubscription).toBeUndefined();
+    const pull = { ...source, GOOGLE_PLAY_PULL_SUBSCRIPTION: "projects/fixture/subscriptions/play-dev",
+      GOOGLE_PLAY_TOPIC: "projects/fixture/topics/play-dev", GOOGLE_PLAY_PACKAGE_NAME: "com.example.fixture",
+      GOOGLE_PLAY_PUBLISHER_EMAIL: "fixture@example.invalid", GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY: "fixture-key",
+      GOOGLE_PLAY_TOKEN_HASH_KEY: "fixture-hash", GOOGLE_PLAY_ENCRYPTION_KEYS: "fixture-encryption" };
+    expect(loadLinuxRuntime(pull).playPullSubscription).toBe(pull.GOOGLE_PLAY_PULL_SUBSCRIPTION);
+    expect(() => loadLinuxRuntime({ ...pull, GOOGLE_PLAY_PULL_SUBSCRIPTION: "../topics/untrusted" })).toThrow("resource names");
+    expect(() => loadLinuxRuntime({ ...pull, GOOGLE_PLAY_TOKEN_HASH_KEY: "" })).toThrow("GOOGLE_PLAY_TOKEN_HASH_KEY");
+  });
+
   it("keeps the catalog optional and uses dedicated catalog credentials without changing purchase settings", () => {
     vi.spyOn(postgresDatabase, "createPostgresDatabase")
       .mockReturnValue({} as postgresDatabase.PostgresDatabase);

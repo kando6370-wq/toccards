@@ -1,7 +1,9 @@
 import { serve } from "@hono/node-server";
 
 import { app, runScheduledTasks } from "../app";
+import { PlayError } from "../google-play/publisher";
 import { loadLinuxRuntime } from "./config";
+import { pullPlayNotifications } from "./google-play-pull";
 import { extensionClientIp } from "./extension-client-ip";
 import { BackgroundTaskRegistry } from "./execution-context";
 
@@ -39,6 +41,20 @@ const scheduledTimer = setInterval(() => {
 }, runtime.scheduledTaskIntervalMs);
 scheduledTimer.unref();
 
+let playTimer: ReturnType<typeof setTimeout> | undefined;
+let playPull: Promise<void> | undefined;
+async function receivePlayNotifications(subscription: string) {
+  let delay = 15_000;
+  try {
+    await pullPlayNotifications(runtime.env, subscription);
+  } catch (error) {
+    console.error("Google Play pull", error instanceof PlayError ? error.code : "GOOGLE_PLAY_PULL_UNAVAILABLE");
+    delay = 60_000;
+  }
+  if (!shuttingDown) playTimer = setTimeout(() => { playPull = receivePlayNotifications(subscription); }, delay).unref();
+}
+if (runtime.playPullSubscription) playPull = receivePlayNotifications(runtime.playPullSubscription);
+
 process.once("SIGINT", () => handleSignal("SIGINT"));
 process.once("SIGTERM", () => handleSignal("SIGTERM"));
 
@@ -54,8 +70,9 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   console.log(`Received ${signal}; shutting down Linux test API.`);
   clearInterval(scheduledTimer);
+  clearTimeout(playTimer);
   await closeServer();
-  await scheduledTask;
+  await Promise.all([scheduledTask, playPull]);
   await backgroundTasks.drain();
   await runtime.database.close();
 }

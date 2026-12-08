@@ -11,6 +11,7 @@ import { insertPlatformSession } from "./session-build";
 import { accountRef, syncPurchase } from "./purchases";
 import { googlePlayAccess, googlePlayScope } from "./access";
 import { orderFacts, syncOrder } from "./orders";
+import { pullPlayNotifications } from "../linux/google-play-pull";
 import { processPlayInbox } from "./notifications";
 import { reconcileOrderId, scanVoidedPage } from "./reconcile";
 import { playDigest } from "./publisher";
@@ -333,6 +334,45 @@ it("authenticates the Pub/Sub sender and uses the current store state for duplic
   expect(events.probe).toMatchObject({kind:"test",redacted_payload:{testNotification:{}}});
   expect(JSON.stringify(events)).not.toMatch(/private-account|private-review|private-profile|purchaseToken|verified-fixture-token|obfuscatedAccountId|pendingRefundToken/i);
   expect((await db.query("SELECT COUNT(*)::int AS n FROM google_play_order_event")).rows).toEqual(inboxCount.rows);
+});
+
+it("acks only durable dev deliveries and deduplicates redelivery after an acknowledgment fails", async () => {
+  const subscription = "projects/fixture/subscriptions/pull", topic = "projects/fixture/topics/pull";
+  const bindings = { ...env, GOOGLE_PLAY_TOPIC: topic };
+  const base = `https://pubsub.googleapis.com/v1/${subscription}`;
+  const message = (id: string, event: object, pkg = env.GOOGLE_PLAY_PACKAGE_NAME) => ({
+    ackId: `ack-${id}`, message: { messageId: id, data: btoa(JSON.stringify({ packageName: pkg, eventTimeMillis: String(now.getTime()), ...event })) },
+  });
+  const deliveries = [message("test", { testNotification: {} }),
+    message("purchase", { subscriptionNotification: { notificationType: 4, purchaseToken: token } }),
+    message("renewal", { subscriptionNotification: { notificationType: 2, purchaseToken: token } }),
+    message("wrong-package", { testNotification: {} }, "com.other.app")];
+  let ackStatus = 503;
+  fixtureResponse = url => url === `${base}:pull` ? Response.json({ receivedMessages: deliveries }) :
+    url === `${base}:acknowledge` ? new Response(null, { status: ackStatus }) : undefined;
+  const network = vi.mocked(fetch);
+  network.mockClear();
+  await expect(pullPlayNotifications({ ...bindings, APP_ENVIRONMENT: "production" }, subscription)).rejects.toThrow();
+  expect(network).not.toHaveBeenCalled();
+  await expect(pullPlayNotifications(bindings, subscription)).rejects.toThrow("GOOGLE_PLAY_ACKNOWLEDGE_HTTP_503");
+  ackStatus = 200;
+  await expect(pullPlayNotifications(bindings, subscription)).rejects.toThrow("GOOGLE_PLAY_PULL_INVALID_MESSAGE");
+  const acks = network.mock.calls.filter(([url]) => url === `${base}:acknowledge`);
+  expect(acks.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(Array(2).fill({ ackIds: ["ack-test", "ack-purchase", "ack-renewal"] }));
+  expect((await db.query(`SELECT message_id, kind, state FROM google_play_inbox WHERE scope=$1 AND topic=$2 ORDER BY message_id`, [scope, topic])).rows).toEqual([
+    { message_id: "purchase", kind: "subscription:4", state: "pending" },
+    { message_id: "renewal", kind: "subscription:2", state: "pending" },
+    { message_id: "test", kind: "test", state: "received_test" },
+  ]);
+  network.mockClear();
+  vi.spyOn(db, "prepare").mockImplementationOnce(() => { throw new Error("inbox unavailable"); });
+  await expect(pullPlayNotifications(bindings, subscription)).rejects.toThrow("GOOGLE_PLAY_INBOX_WRITE_FAILED");
+  const partial = network.mock.calls.find(([url]) => url === `${base}:acknowledge`);
+  expect(JSON.parse(String(partial?.[1]?.body))).toEqual({ ackIds: ["ack-purchase", "ack-renewal"] });
+  network.mockClear();
+  fixtureResponse = url => url === `${base}:pull` ? Response.json({}) : undefined;
+  await pullPlayNotifications(bindings, subscription);
+  expect(network.mock.calls.some(([url]) => url === `${base}:acknowledge`)).toBe(false);
 });
 
 it("limits operator notification search, options and redacted details to the configured scope and exact topic", async () => {

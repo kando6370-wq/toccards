@@ -9,9 +9,9 @@ to reach the existing Web/Admin/API on 8080 without any Compose changes.
 
 `toccards-callback-gateway.service` runs `callback-gateway.mjs` on 8081. The
 public HTTP mapping accepts only `POST /api/v1/apple/notifications/v2/sandbox`
-and strips all caller credentials. The Google Play route accepts only
+and strips all caller credentials. kd201 now pulls Google Play notifications directly from Pub/Sub. The historical push route accepts only
 `POST /api/v1/google-play/notifications` from the IPv4 loopback peer `127.0.0.1`.
-Route a dedicated HTTPS origin through a connector running on the host to
+The earlier push configuration routed a dedicated HTTPS origin through a host connector to
 `http://127.0.0.1:8081`, with that exact path and a 404 fallback. The gateway
 passes only the Bearer credential and original body to `http://127.0.0.1:8080`.
 The Linux API authenticates and persists both kinds of notifications. The body
