@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kando_app/app/theme.dart';
 import 'package:kando_app/features/auth/auth_controller.dart';
 import 'package:kando_app/features/auth/auth_models.dart';
 import 'package:kando_app/features/card_detail/card_detail_controller.dart';
@@ -32,13 +34,17 @@ import 'package:kando_app/shared/ui/kando_bottom_sheet_page.dart';
 import 'package:kando_app/shared/ui/load_state.dart';
 import 'package:kando_app/shared/ui/toast.dart';
 
+import '../support/expect_single_line_label.dart';
 import '../support/in_memory_auth_storage.dart';
+import '../support/load_inter_fonts.dart';
 import '../support/local_placeholder_auth_repository.dart';
 import '../support/mock_card_detail_repository.dart';
 import '../support/mock_collection_repository.dart';
 import '../support/mock_search_repository.dart';
 
 void main() {
+  setUpAll(loadKandoLayoutFonts);
+
   testWidgets('Search keeps static controls visible while catalog is pending', (
     tester,
   ) async {
@@ -1644,7 +1650,7 @@ void main() {
   );
 
   testWidgets(
-    'pending Review keeps Delete All Cards on one line on narrow phones',
+    'pending Review keeps both batch actions readable and tappable on narrow Android phones',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 700);
@@ -1653,7 +1659,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [..._searchOverrides(), ..._cardDetailOverrides()],
-          child: const _SearchTestAppWithRoutes(),
+          child: _SearchTestAppWithRoutes(theme: buildKandoTheme()),
         ),
       );
       await tester.pumpAndSettle();
@@ -1679,12 +1685,91 @@ void main() {
       await tester.tap(find.byKey(const Key('pending-collection-notice')));
       await tester.pumpAndSettle();
 
-      expect(
-        tester.getSize(find.text('DELETE ALL CARDS')).height,
-        lessThanOrEqualTo(20),
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final (size, scale, inset) in [
+        (const Size(360, 780), 1.0, 24.0),
+        (const Size(320, 700), 1.0, 48.0),
+        (const Size(320, 700), 1.5, 48.0),
+        (const Size(320, 700), 2.0, 48.0),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.padding = FakeViewPadding(bottom: inset);
+        tester.view.viewPadding = FakeViewPadding(bottom: inset);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await tester.pumpAndSettle();
+        final add = tester.getRect(
+          find.byKey(const Key('pending-collection-add-all')),
+        );
+        final delete = tester.getRect(
+          find.byKey(const Key('pending-collection-delete-all')),
+        );
+        if (size.width == 360) {
+          expect(
+            add.top,
+            delete.top,
+            reason: 'Keep the two actions side by side when both fit.',
+          );
+        } else {
+          expect(
+            add.bottom,
+            lessThanOrEqualTo(delete.top),
+            reason: 'Large text needs the full row.',
+          );
+        }
+        final single = find.byKey(const Key('card-detail-item-submit'));
+        final singleLabel = find.text('Add this card');
+        expect(singleLabel.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(singleLabel).bottom,
+          lessThanOrEqualTo(tester.getRect(single).bottom),
+        );
+        for (final label in ['ADD ALL CARDS', 'DELETE ALL CARDS']) {
+          final finder = find.text(label);
+          final paragraph = tester.renderObject<RenderParagraph>(finder);
+          expect(paragraph.text.style?.fontFamily, 'Inter');
+          expect(paragraph.textScaler.scale(14), 14 * scale);
+          expectSingleLineLabel(tester, label);
+          expect(finder.hitTestable(), findsOneWidget);
+          expect(
+            tester.getBottomRight(finder).dy,
+            lessThanOrEqualTo(size.height - inset),
+          );
+        }
+      }
+      final notes = find.byKey(const Key('card-detail-item-notes'));
+      await tester.ensureVisible(notes);
+      await tester.pumpAndSettle();
+      expect(notes.hitTestable(), findsOneWidget);
+      final field = find.descendant(
+        of: notes,
+        matching: find.byType(EditableText),
       );
+      await tester.enterText(field, 'Keep these notes');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      tester.view.padding = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<EditableText>(field).controller.text,
+        'Keep these notes',
+      );
+      expect(
+        field.hitTestable(),
+        findsOneWidget,
+        reason:
+            'The active editor must stay reachable above the keyboard and actions.',
+      );
+      final deleteButton = find.byKey(
+        const Key('pending-collection-delete-all'),
+      );
+      expect(deleteButton.hitTestable(), findsOneWidget);
+      expect(tester.getRect(deleteButton).bottom, lessThanOrEqualTo(700 - 280));
+      final submit = find.byKey(const Key('card-detail-item-submit'));
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      expect(submit.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(
@@ -2099,7 +2184,7 @@ void main() {
             ..._localAuthOverrides(),
             cardDetailRepositoryProvider.overrideWithValue(repository),
           ],
-          child: const _SearchTestAppWithRoutes(),
+          child: _SearchTestAppWithRoutes(theme: buildKandoTheme()),
         ),
       );
       await tester.pumpAndSettle();
@@ -2126,12 +2211,18 @@ void main() {
       await tester.tap(find.byKey(const Key('pending-collection-notice')));
       await tester.pumpAndSettle();
 
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 700);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('pending-collection-add-all')));
       await tester.pump();
       await tester.pump();
 
       expect(repository.pendingCreates, hasLength(3));
-      expect(find.text('Saving 0 of 3'), findsOneWidget);
+      expectSingleLineLabel(tester, 'Saving 0 of 3');
       expect(
         find.byKey(const Key('card-detail-add-item-sheet')),
         findsOneWidget,
@@ -2159,7 +2250,7 @@ void main() {
 
       repository.completeNext();
       await tester.pump();
-      expect(find.text('Saving 1 of 3'), findsOneWidget);
+      expectSingleLineLabel(tester, 'Saving 1 of 3');
       expect(
         find.byKey(const Key('card-detail-add-item-sheet')),
         findsOneWidget,
@@ -2743,11 +2834,14 @@ class _SearchTestAppWithoutPendingRoute extends StatelessWidget {
 }
 
 class _SearchTestAppWithRoutes extends StatelessWidget {
-  const _SearchTestAppWithRoutes();
+  const _SearchTestAppWithRoutes({this.theme});
+
+  final ThemeData? theme;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp.router(
+      theme: theme,
       routerConfig: GoRouter(
         initialLocation: '/search',
         routes: [

@@ -14,6 +14,17 @@ Linux kd201 的 `development` 使用独立 PostgreSQL。Cloudflare 的 `producti
 
 Pub/Sub 推送到 `POST /api/v1/google-play/notifications`。每个环境配置 `GOOGLE_PLAY_PUSH_AUDIENCE`、`GOOGLE_PLAY_PUSH_EMAIL`、`GOOGLE_PLAY_PUSH_SUBSCRIPTION` 和 `GOOGLE_PLAY_TOPIC`。服务端验证 Google 签名、受众、服务账号、订阅名和 package，以 topic 和消息 ID 去重。测试消息只验通道，退款审核消息单独隔离。已支持的订阅事件和订阅商品的作废事件触发商店回查。作废回扫按页保存进度，完成时间窗后保留一天重叠范围。已绑定的过期 token 可以凭真实订单号补账。生产回查、测试下单和价格配置需使用对应环境的授权账号。
 
+### dev 实时通知接入与验收
+
+2026-12-08 排查 `card dev`（`com.kando.kandoApp.beta`）时，kd201 的收件箱有 9 条 `topic=voided-purchases` 的主动回扫记录，实时推送为 0。Play Console 的实时开发者通知开关关闭、主题为空，kd201 缺少四项推送配置，内网 API 返回 503。公网回调当时只接收 Apple Sandbox，Google 路径返回 404。Admin 支持按订阅、一次性商品、退款和通道测试查询。
+
+1. **接通 dev 公网回调。** 更新 kd201 主机的 [callback-gateway.mjs](../../../../deploy/linux/security/callback-gateway.mjs) 并重启 `toccards-callback-gateway.service`。该文件由主机独立安装。为 Google 配置独立的 HTTPS 回源域名。使用 Cloudflare Tunnel 时，kd201 本机连接器 仅将该域名的 `^/api/v1/google-play/notifications$` 转至 `http://127.0.0.1:8081`，其余路径返回 404。在 dev 回调 Worker 上设置 `GOOGLE_PLAY_CALLBACK_ORIGIN` 为该域名的 HTTPS origin 并发布回调 Worker。Apple 的公网 HTTP 端口继续服务 Sandbox。[Worker 配置](../../../../deploy/cloudflare/apple-callback/README.md)
+2. **配置 dev Pub/Sub。** 创建或核对 dev topic，把该 topic 的 Pub/Sub Publisher 授予 `google-play-developer-notifications@system.gserviceaccount.com`。为该 topic 配置带 OIDC 身份的 push subscription，保留默认 JSON 包装。推送端点和 audience 均填 `https://dev-callback.tcgcard.fun/api/v1/google-play/notifications`。推送身份使用 dev 服务账号，Pub/Sub 服务代理需在该账号上具备 `iam.serviceAccounts.getOpenIdToken` 权限。[Play 接入说明](https://developer.android.com/google/play/billing/getting-ready) · [推送身份权限](https://docs.cloud.google.com/pubsub/docs/authenticate-push-subscriptions)
+3. **配置 kd201 API。** 在私有环境文件填写 `GOOGLE_PLAY_TOPIC=projects/<项目>/topics/<主题>`、`GOOGLE_PLAY_PUSH_SUBSCRIPTION=projects/<项目>/subscriptions/<订阅>`、`GOOGLE_PLAY_PUSH_AUDIENCE=<上述完整推送端点>`、`GOOGLE_PLAY_PUSH_EMAIL=<push subscription 身份的服务账号邮箱>`。保留现有购买令牌的索引和加密密钥、Publisher 凭据。重新创建 API 容器，使环境生效。此时向公网端点 POST 空 JSON 且不带令牌，预期为 401。该检查只验证路由和鉴权入口。[Linux 环境样例](../../../../deploy/linux/.env.example)
+4. **用两条真实消息验收。** 在 Play Console 的 `card dev` 创收设置开启实时开发者通知，填入同一 topic 全名，发送官方测试消息，选择接收订阅与一次性商品的所有通知并保存。在 dev Admin「谷歌通知消息」的环境选「通道测试」后点击「查询」，核对消息 ID、topic 和 `received_test`。随后用 Play 内测包完成一笔许可测试订阅或等待其续费，在「测试购买」按订单或消息 ID 核对 `subscription:4`（首购）或 `subscription:2`（续费）。尚未关联到购买时，先清空环境筛选或选「未核实」。
+
+2026-12-08 本地验证使用 Node 22.23.4、测试签发的 OIDC 令牌和内存 PostgreSQL。经 Worker、Linux 网关与 API 投递的首购、续费、一次性商品和通道测试各入库一条，Admin 按消息 ID 可查。重复投递仍为一条，错误 audience 返回 401。审查覆盖了 Google 专用 HTTPS 回源、回调白名单和入库确认，Apple Sandbox 的回归通过。dev 的公网回源、Play 官方测试及真实购买由部署后按上述步骤验收。
+
 ### dev 周订阅与年订阅（2026-12-02）
 
 Google Play 回读 `com.kando.kandoApp.beta` 的 `cardai.dev`，`cardai-dev-weekly-auto-v2` 为 `ACTIVE / P1W`，`cardai-dev-yearly-auto-v2` 为 `ACTIVE / P1Y`。美国区分别为每周 USD 4.99、每年 USD 69.99。旧的两个 `-auto` 方案均为 `INACTIVE / P1M`。其他地区以 Play 设备报价为准。

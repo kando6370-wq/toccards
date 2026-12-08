@@ -33,3 +33,11 @@ Future<void> loadInterFonts() async {
     throw StateError('Inter must load before any widget uses the font family.');
   }
 }
+
+Future<void> loadKandoLayoutFonts() async {
+  await loadInterFonts();
+  await (FontLoader('Fraunces')..addFont(
+        rootBundle.load('assets/fonts/Baskerville-BaskervilleSemiBold.ttf'),
+      ))
+      .load();
+}

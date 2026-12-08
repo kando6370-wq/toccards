@@ -18,6 +18,7 @@ import '../../shared/currency/currency.dart';
 import '../../shared/portfolio/portfolio_providers.dart';
 import '../../shared/portfolio/portfolio_api_client.dart';
 import '../../shared/scan/scan_api_client.dart';
+import '../../shared/ui/collection_bulk_actions.dart';
 import '../../shared/ui/kando_modal.dart';
 import '../../shared/ui/kando_style.dart';
 import '../../shared/ui/premium_unlocked_toast.dart';
@@ -3901,44 +3902,68 @@ class _ScanResults extends StatelessWidget {
       return sum + (_selectedReviewPrice(card, draft) ?? 0);
     });
 
+    final android = Theme.of(context).platform == TargetPlatform.android;
+    // Borrow the gaps around the quota pill so the viewfinder and result rail stay put.
+    final headerHeight = android
+        ? (MediaQuery.textScalerOf(context).scale(13) * 16 / 13).clamp(
+            _scanResultsHeaderHeight,
+            _scanResultsHeaderHeight +
+                _scanHeaderQuotaGap +
+                _scanQuotaResultsGap,
+          )
+        : _scanResultsHeaderHeight;
+    final quotaGap = math.max(
+      0.0,
+      _scanHeaderQuotaGap + _scanResultsHeaderHeight - headerHeight,
+    );
+    Widget summaryLabel(Text label) => android
+        ? Flexible(
+            child: FittedBox(fit: BoxFit.scaleDown, child: label),
+          )
+        : label;
+
     return SizedBox(
       height: _scanLowerStatusHeight,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (remainingScans == null)
-            const SizedBox(height: _scanHeaderQuotaGap + _scanQuotaHeight),
+            SizedBox(height: quotaGap + _scanQuotaHeight),
           SizedBox(
             key: const Key('scan-results-summary'),
-            height: _scanResultsHeaderHeight,
+            height: headerHeight,
             child: visibleItems.isEmpty
                 ? null
                 : Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Scanned: $completedCount/${items.length}',
-                        style: const TextStyle(
-                          color: Color(0xFFEEECD8),
-                          fontSize: 13,
-                          height: 16 / 13,
+                      summaryLabel(
+                        Text(
+                          'Scanned: $completedCount/${items.length}',
+                          style: const TextStyle(
+                            color: Color(0xFFEEECD8),
+                            fontSize: 13,
+                            height: 16 / 13,
+                          ),
                         ),
                       ),
-                      const Spacer(),
                       if (hasValuedCards && total > 0)
-                        Text(
-                          'Total: ${CurrencyFormatter(currency: currency).formatUsd(total)}',
-                          style: const TextStyle(
-                            color: Color(0xFFFFF6AF),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            height: 15 / 13,
+                        summaryLabel(
+                          Text(
+                            'Total: ${CurrencyFormatter(currency: currency).formatUsd(total)}',
+                            style: const TextStyle(
+                              color: Color(0xFFFFF6AF),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              height: 15 / 13,
+                            ),
                           ),
                         ),
                     ],
                   ),
           ),
           if (remainingScans != null) ...[
-            const SizedBox(height: _scanHeaderQuotaGap),
+            SizedBox(height: quotaGap),
             SizedBox(
               height: _scanQuotaHeight,
               child: _ScanQuotaPill(
@@ -3947,7 +3972,7 @@ class _ScanResults extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: _scanQuotaResultsGap),
+          const Spacer(),
           SizedBox(
             height: _scanResultsRailHeight,
             child: visibleItems.isEmpty
@@ -4039,6 +4064,9 @@ class _ScanItemCard extends StatelessWidget {
         ? null
         : _selectedReviewPrice(card!, previewDraft);
 
+    final largeText =
+        Theme.of(context).platform == TargetPlatform.android &&
+        MediaQuery.textScalerOf(context).scale(16) > 16;
     return Tooltip(
       message: matched
           ? 'Review scan result'
@@ -4056,16 +4084,16 @@ class _ScanItemCard extends StatelessWidget {
           alignment: Alignment.topLeft,
           child: SizedBox(
             width: 202,
-            height: 76,
+            height: largeText ? _scanResultsRailHeight : 76,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
               child: BackdropFilter(
                 filter: ui.ImageFilter.blur(sigmaX: 22.64, sigmaY: 22.64),
                 child: Container(
                   key: Key('scan-item-surface-${item.id}'),
-                  padding: const EdgeInsets.symmetric(
+                  padding: EdgeInsets.symmetric(
                     horizontal: 12,
-                    vertical: 8,
+                    vertical: largeText ? 2 : 8,
                   ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF222222),
@@ -4363,179 +4391,186 @@ class _ReviewMatches extends StatelessWidget {
     final ready = target != null && card != null && draft != null;
     final candidateLoading = loadingCandidateIds.contains(selected.id);
 
-    return Stack(
+    final android = Theme.of(context).platform == TargetPlatform.android;
+    final list = ListView(
+      key: const Key('scan-review-list'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.fromLTRB(10, 8, 10, android ? 12 : 170),
       children: [
-        Positioned.fill(
-          child: ListView(
-            key: const Key('scan-review-list'),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 170),
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 62,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: items.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
-                        itemBuilder: (context, index) {
-                          final item = items[index];
-                          return InkWell(
-                            key: Key('scan-review-item-${item.id}'),
-                            onTap: saving ? null : () => onSelectItem(item),
-                            borderRadius: BorderRadius.circular(4),
-                            child: Container(
-                              width: 44,
-                              padding: const EdgeInsets.all(2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF10100B),
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(
-                                  color: item.id == selected.id
-                                      ? const Color(0xFFF0FE6F)
-                                      : Colors.transparent,
-                                ),
-                              ),
-                              child: _ScanResultThumbnail(
-                                item: item,
-                                width: 40,
-                                height: 58,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Back to Scan',
-                    onPressed: saving ? null : onCollapse,
-                    icon: SvgPicture.asset(
-                      'assets/scan/close.svg',
-                      width: 14,
-                      height: 14,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: const BoxDecoration(
-                  color: Color(0xFF222222),
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Review your matches',
-                      style: TextStyle(
-                        color: Color(0xFFEEECD8),
-                        fontFamily: 'Fraunces',
-                        fontSize: 28,
-                        height: 36 / 28,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    _ReviewImageComparison(item: selected, card: card),
-                    const SizedBox(height: 24),
-                    const Text(
-                      'Top matched results:',
-                      style: TextStyle(
-                        color: Color(0xFFEEECD8),
-                        fontFamily: 'Fraunces',
-                        fontSize: 22,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 192,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: match.candidates.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 12),
-                        itemBuilder: (context, index) {
-                          final candidate = match.candidates[index];
-                          return _ReviewCandidateCard(
-                            candidate: candidate,
-                            card: cards[candidate.cardRef],
-                            selected: candidate.cardRef == match.cardRef,
-                            onTap: saving
-                                ? null
-                                : () => onSelectCandidate(selected, candidate),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    if (!ready)
-                      const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(32),
-                          child: CircularProgressIndicator(),
-                        ),
-                      )
-                    else
-                      Stack(
-                        children: [
-                          KeyedSubtree(
-                            key: ValueKey(
-                              'scan-review-form-${selected.id}-${match.cardRef}',
-                            ),
-                            child: _ReviewCollectionItem(
-                              itemId: selected.id,
-                              target: target!,
-                              card: card,
-                              draft: draft,
-                              formError: formError,
-                              enabled: !saving && !candidateLoading,
-                              onChanged: (next) =>
-                                  onUpdateDraft(selected.id, next),
-                            ),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 62,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return InkWell(
+                      key: Key('scan-review-item-${item.id}'),
+                      onTap: saving ? null : () => onSelectItem(item),
+                      borderRadius: BorderRadius.circular(4),
+                      child: Container(
+                        width: 44,
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10100B),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: item.id == selected.id
+                                ? const Color(0xFFF0FE6F)
+                                : Colors.transparent,
                           ),
-                          if (candidateLoading)
-                            const Positioned.fill(
-                              child: Center(child: CircularProgressIndicator()),
-                            ),
-                        ],
+                        ),
+                        child: _ScanResultThumbnail(
+                          item: item,
+                          width: 40,
+                          height: 58,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Back to Scan',
+              onPressed: saving ? null : onCollapse,
+              icon: SvgPicture.asset(
+                'assets/scan/close.svg',
+                width: 14,
+                height: 14,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: const BoxDecoration(
+            color: Color(0xFF222222),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Review your matches',
+                style: TextStyle(
+                  color: Color(0xFFEEECD8),
+                  fontFamily: 'Fraunces',
+                  fontSize: 28,
+                  height: 36 / 28,
+                ),
+              ),
+              const SizedBox(height: 24),
+              _ReviewImageComparison(item: selected, card: card),
+              const SizedBox(height: 24),
+              const Text(
+                'Top matched results:',
+                style: TextStyle(
+                  color: Color(0xFFEEECD8),
+                  fontFamily: 'Fraunces',
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 192,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: match.candidates.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (context, index) {
+                    final candidate = match.candidates[index];
+                    return _ReviewCandidateCard(
+                      candidate: candidate,
+                      card: cards[candidate.cardRef],
+                      selected: candidate.cardRef == match.cardRef,
+                      onTap: saving
+                          ? null
+                          : () => onSelectCandidate(selected, candidate),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 24),
+              if (!ready)
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(32),
+                    child: CircularProgressIndicator(),
+                  ),
+                )
+              else
+                Stack(
+                  children: [
+                    KeyedSubtree(
+                      key: ValueKey(
+                        'scan-review-form-${selected.id}-${match.cardRef}',
+                      ),
+                      child: _ReviewCollectionItem(
+                        itemId: selected.id,
+                        target: target!,
+                        card: card,
+                        draft: draft,
+                        formError: formError,
+                        enabled: !saving && !candidateLoading,
+                        onChanged: (next) => onUpdateDraft(selected.id, next),
+                      ),
+                    ),
+                    if (candidateLoading)
+                      const Positioned.fill(
+                        child: Center(child: CircularProgressIndicator()),
                       ),
                   ],
                 ),
-              ),
             ],
           ),
         ),
+      ],
+    );
+    final footer = ready
+        ? MediaQuery.fromView(
+            view: View.of(context),
+            child: Builder(
+              builder: (context) {
+                if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+                  return const SizedBox.shrink();
+                }
+                return _ReviewFooter(
+                  totalText: _reviewTotalText(card, draft, currency),
+                  showBulkActions: items.length > 1,
+                  singleReady: !candidateLoading,
+                  bulkReady: loadingCandidateIds.isEmpty,
+                  saving: saving,
+                  savingAction: savingAction,
+                  onAddThisCard: onAddThisCard,
+                  onAddAllCards: onAddAllCards,
+                  onDeleteItem: () => onDeleteItem(selected),
+                  onDeleteAll: onDeleteAll,
+                );
+              },
+            ),
+          )
+        : const SizedBox.shrink();
+    if (android) {
+      return Column(
+        children: [
+          Expanded(child: list),
+          footer,
+        ],
+      );
+    }
+    return Stack(
+      children: [
+        Positioned.fill(child: list),
         if (ready)
           Positioned.fill(
-            child: MediaQuery.fromView(
-              view: View.of(context),
-              child: Builder(
-                builder: (context) {
-                  if (MediaQuery.viewInsetsOf(context).bottom > 0) {
-                    return const SizedBox.shrink();
-                  }
-                  return Align(
-                    alignment: Alignment.bottomCenter,
-                    child: _ReviewFooter(
-                      totalText: _reviewTotalText(card, draft, currency),
-                      showBulkActions: items.length > 1,
-                      singleReady: !candidateLoading,
-                      bulkReady: loadingCandidateIds.isEmpty,
-                      saving: saving,
-                      savingAction: savingAction,
-                      onAddThisCard: onAddThisCard,
-                      onAddAllCards: onAddAllCards,
-                      onDeleteItem: () => onDeleteItem(selected),
-                      onDeleteAll: onDeleteAll,
-                    ),
-                  );
-                },
-              ),
-            ),
+            child: Align(alignment: Alignment.bottomCenter, child: footer),
           ),
       ],
     );
@@ -5781,6 +5816,7 @@ class _ReviewFooter extends StatelessWidget {
       color: const Color(0xFF10100B),
       child: SafeArea(
         top: false,
+        bottom: Theme.of(context).platform != TargetPlatform.android,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
           child: Column(
@@ -5855,38 +5891,29 @@ class _ReviewFooter extends StatelessWidget {
               ),
               if (showBulkActions) ...[
                 const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        key: const Key('scan-review-add-all'),
-                        onPressed: saving || !bulkReady ? null : onAddAllCards,
-                        child: addingAll
-                            ? const SizedBox(
-                                key: Key('scan-review-add-all-loading'),
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text('ADD ALL CARDS'),
-                      ),
+                CollectionBulkActions(
+                  add: OutlinedButton(
+                    key: const Key('scan-review-add-all'),
+                    onPressed: saving || !bulkReady ? null : onAddAllCards,
+                    child: addingAll
+                        ? const SizedBox(
+                            key: Key('scan-review-add-all-loading'),
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('ADD ALL CARDS'),
+                  ),
+                  delete: OutlinedButton(
+                    onPressed: saving ? null : onDeleteAll,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: saving ? null : onDeleteAll,
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                        ),
-                        child: const FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text('DELETE ALL CARDS'),
-                        ),
-                      ),
+                    child: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text('DELETE ALL CARDS'),
                     ),
-                  ],
+                  ),
                 ),
               ],
             ],

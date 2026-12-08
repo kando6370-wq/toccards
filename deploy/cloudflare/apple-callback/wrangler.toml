@@ -8,3 +8,5 @@ routes = [{ pattern = "dev-callback.tcgcard.fun", custom_domain = true }]
 
 [vars]
 LINUX_CALLBACK_ORIGIN = "http://dev-callback-origin.tcgcard.fun:8089"
+# Set GOOGLE_PLAY_CALLBACK_ORIGIN as a Worker secret after provisioning the dedicated HTTPS origin.
+# Without it, only the Google Play callback returns 503.
