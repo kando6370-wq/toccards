@@ -2,7 +2,8 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const CALLBACK_PATH = "/api/v1/apple/notifications/v2/sandbox";
+const APPLE_PATH = "/api/v1/apple/notifications/v2/sandbox";
+const PLAY_PATH = "/api/v1/google-play/notifications";
 const MAX_BODY_BYTES = 200_000;
 
 export function createCallbackGateway({ origin = "http://127.0.0.1:8080", timeoutMs = 8_000 } = {}) {
@@ -22,7 +23,10 @@ export function createCallbackGateway({ origin = "http://127.0.0.1:8080", timeou
 }
 
 async function handleRequest(request, response, origin, timeoutMs) {
-  if (request.url !== CALLBACK_PATH) return reply(response, 404, "NOT_FOUND");
+  const isPlay = request.url === PLAY_PATH;
+  if (!isPlay && request.url !== APPLE_PATH) return reply(response, 404, "NOT_FOUND");
+  // The local TLS connector reaches 127.0.0.1; the public Apple HTTP port also maps to this listener.
+  if (isPlay && request.socket.remoteAddress !== "127.0.0.1") return reply(response, 404, "NOT_FOUND");
   if (request.method !== "POST") return reply(response, 405, "METHOD_NOT_ALLOWED", { Allow: "POST" });
 
   if (Number(request.headers["content-length"]) > MAX_BODY_BYTES) {
@@ -40,9 +44,12 @@ async function handleRequest(request, response, origin, timeoutMs) {
     return reply(response, 400, "INVALID_REQUEST");
   }
 
-  const result = await fetch(new URL(CALLBACK_PATH, origin), {
+  const headers = { "Content-Type": "application/json", Accept: "application/json" };
+  const authorization = request.headers.authorization;
+  if (isPlay && /^Bearer [^\s,]+$/.test(authorization ?? "")) headers.Authorization = authorization;
+  const result = await fetch(new URL(request.url, origin), {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers,
     body: Buffer.concat(chunks, size),
     redirect: "manual",
     signal: AbortSignal.timeout(timeoutMs),
