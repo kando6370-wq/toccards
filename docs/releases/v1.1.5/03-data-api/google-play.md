@@ -29,7 +29,7 @@ Pub/Sub 推送到 `POST /api/v1/google-play/notifications`。每个环境配置 
 
 `card dev` 已保存全部通知类别，主题为 `projects/tcg-card-2072d/topics/play-rtdn-dev`。推送订阅 `play-rtdn-dev-push` 使用无密钥身份 `card-dev-rtdn-push@tcg-card-2072d.iam.gserviceaccount.com`，保留 JSON 包装，端点与 audience 均为上述公网地址。Play 官方测试提示“无法发送测试通知”。当前 Cloud 账号无法查看该主题的 IAM 策略，需由主题管理员核对并授予 Google Play 发布身份 `roles/pubsub.publisher`。
 
-登录 dev Admin 后，清空“环境”并点击“查询”显示 9 条退款／作废，选择“通道测试”后为 0 条。kd201 按 beta 包只读核对，9 条均来自 `voided-purchases`，实时主题为 0 条。官方测试消息 ID 和真实首购／续费订单仍待取得。
+登录 dev Admin 后，清空“环境”并点击“查询”显示 9 条退款／作废，选择“通道测试”后为 0 条。kd201 按 beta 包只读核对，9 条均来自 `voided-purchases`，实时主题为 0 条。北京时间 14:24 回查，kd201 已验单并记录同一笔 `cardai-dev-weekly-auto-v2` 测试订阅的首期订单（14:14:48）和首次续费订单（14:19:53）。按购买标识或订单号匹配，两笔订单对应的实时通知均为 0 条，官方通道测试的消息 ID 仍待取得。
 
 ### dev 周订阅与年订阅（2026-12-02）
 
