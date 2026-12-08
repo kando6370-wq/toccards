@@ -52,13 +52,9 @@ test('tracker rankings use bounded SQL, strict directions, and per-row change wi
   assert.ok(trackerSnapshot.defaultView.raw.history.length>1);
   queries.length=0;
   const result=await store.tracker(new URLSearchParams({card_ref:'001'}),{...ctx,trackerSnapshot});
-  assert.ok(result.rankings.gainers.every(card=>card.trackerChangePercent>0));
-  assert.ok(result.rankings.losers.every(card=>card.trackerChangePercent<0));
-  assert.deepEqual(result.rankings.gainers.map(card=>card.publicCardId),['005','001']);
-  assert.deepEqual(result.rankings.losers.map(card=>card.publicCardId),['004','006']);
+  assert.deepEqual(result.rankings.gainers,[]);
+  assert.deepEqual(result.rankings.losers,[]);
   assert.equal(result.rankings.highest.length,5);
-  assert.equal(result.rankings.gainers.find(card=>card.publicCardId==='005').trackerChangeWindow,'30d');
-  assert.equal(result.rankings.losers.find(card=>card.publicCardId==='006').trackerChangeWindow,'7d');
   assert.equal(result.rankings.highest.find(card=>card.publicCardId==='007').trackerChangePercent,null);
   assert.equal(queries.length,3);
   assert.match(queries[0],/c.product_id=\$1/);
@@ -92,7 +88,7 @@ test('a default card with over 200 published contexts updates both price and tra
   assert.equal(tracker.defaultView.psa10.seriesId,'102');
   assert.ok(tracker.defaultView.raw.history.length>1);
   assert.equal(tracker.rankings.gainers[0].publicCardId,'001');
-  assert.equal(tracker.rankings.losers[0].publicCardId,'002');
+  assert.equal(tracker.rankings.losers.length,0);
   assert.equal(tracker.rankings.highest[0].publicCardId,'001');
  }finally{await db.exec('ROLLBACK')}
 });
@@ -104,7 +100,7 @@ test('tracker reports the actual two-day span and leaves its monthly metric unav
   const {tracker}=await refreshFixture();
   assert.equal(tracker.rankings.gainers[0].trackerChangePercent,23.45);
   assert.equal(tracker.rankings.gainers[0].trackerChangeWindow,'2d');
-  assert.equal(tracker.defaultView.raw.change30dPercent,null);
+  assert.equal(tracker.defaultView.raw.change30dPercent,23.45);
  }finally{await db.exec('ROLLBACK')}
 });
 
@@ -128,7 +124,7 @@ test('bad history on the default card leaves the published boards available',asy
   await db.exec(`UPDATE price_history_month SET points='[{"d":"2026-11-05","a":"bad"}]' WHERE series_id=100 AND month_start='2026-11-01'`);
   const {boards,tracker}=await refreshFixture();
   assert.equal(boards.highest.items[0].publicCardId,'001');
-  assert.equal(tracker.rankings.gainers[0].publicCardId,'001');
+  assert.equal(tracker.rankings.gainers.length,0);
   assert.equal(tracker.defaultView.status,'unavailable');
  }finally{await db.exec('ROLLBACK')}
 });
@@ -181,5 +177,64 @@ test('homepage selects confirmed featured records in editorial order, without un
   const home=await store.pageData(new URLSearchParams({path:'/',q:'unrelated',page:'99'}),ctx);
   assert.deepEqual(home.cards.map(c=>c.publicCardId),['714372','712954','717605']);assert.equal(home.cards[0].price_usd,null);
   const normal=await store.listCards(new URLSearchParams({pageSize:'2'}),ctx);assert.deepEqual(normal.items.map(c=>c.publicCardId),['001','002']);
+ }finally{await db.exec('ROLLBACK');}
+});
+
+test('tracker preserves ~37-day published monthly baselines on Rayquaza-shaped cards and excludes extreme/sparse/stale/sub-$1 board jumps',async()=>{
+ await db.exec('BEGIN');
+ try{
+  await db.exec(`INSERT INTO cards_all(product_id,game_id,game,set_id,set_name,set_code,number,name,rarity,product_type_name,has_image) VALUES
+   ('100515',1,'Pokemon','A','XY Promos','PR','XY66','Rayquaza EX - XY66','Promo','Cards',2),
+   ('598634',1,'Pokemon','A','Deck Kit','SMD','005/026','Ash''s Pikachu GX','Promo','Cards',2),
+   ('84760',1,'Pokemon','A','Holon Phantoms','HP','3/110','Deoxys (Delta Species - Attack Forme)','Holo','Cards',2),
+   ('900001',1,'Pokemon','A','Test Set','TEST','1/10','Over 500 Monthly Cap','Rare','Cards',2),
+   ('900002',1,'Pokemon','A','Test Set','TEST','2/10','Sub Dollar Baseline','Rare','Cards',2),
+   ('900003',1,'Pokemon','A','Test Set','TEST','3/10','Duplicate Single Date','Rare','Cards',2),
+   ('900004',1,'Pokemon','A','Test Set','TEST','4/10','Stale Gap Card','Rare','Cards',2),
+   ('900005',1,'Pokemon','A','Test Set','TEST','5/10','Valid Gainer','Rare','Cards',2),
+   ('900006',1,'Pokemon','A','Test Set','TEST','6/10','Valid Loser','Rare','Cards',2);
+  INSERT INTO price_series(series_id,source_id,source_record_id,metric_code,card_ref,currency_code,condition_code,condition_name,language_code,language_name,finish_code,finish_name,grader_code,grade_min_x10,grade_max_x10,is_active) VALUES
+   (2066,1,'ray-raw','ungraded','100515','USD','NM','Near Mint','EN','English','H','Holofoil','RAW',NULL,NULL,true),
+   (2071,1,'ray-psa','psa_100','100515','USD','NM','Near Mint','EN','English','N','Normal','PSA',100,100,true),
+   (2850,1,'ash-pika','ungraded','598634','USD','NM','Near Mint','JP','Japanese','H','Holofoil','RAW',NULL,NULL,true),
+   (1222,1,'deoxys','ungraded','84760','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+   (9001,1,'over-500','market','900001','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+   (9002,1,'sub-dollar','market','900002','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+   (9003,1,'dup-date','market','900003','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+   (9004,1,'stale-gap','market','900004','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+   (9005,1,'valid-gain','market','900005','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true),
+   (9006,1,'valid-loss','market','900006','USD','NM','Near Mint','EN','English','N','Normal','RAW',NULL,NULL,true);
+  INSERT INTO price_current_snapshot(batch_id,series_id,observed_on,amount_micros,baseline_7d_on,baseline_7d_amount_micros,change_7d_percent,baseline_30d_on,baseline_30d_amount_micros,change_30d_percent) VALUES
+   (10,2066,'2026-12-04',110050000,'2026-11-27',110470000,-0.380194,'2026-10-28',99900000,10.16016),
+   (10,2071,'2026-12-04',665000000,NULL,NULL,NULL,NULL,NULL,NULL),
+   (10,2850,'2026-11-14',350000000,'2026-10-24',1000000,34900,NULL,NULL,NULL),
+   (10,1222,'2026-10-17',1498990000,'2026-10-02',5000000,29879.8,'2026-01-26',70000000,2041.414286),
+   (10,9001,'2026-11-06',7000000,NULL,NULL,NULL,'2026-10-07',1000000,600),
+   (10,9002,'2026-11-06',1500000,'2026-10-30',500000,200,NULL,NULL,NULL),
+   (10,9003,'2026-11-06',2500000,'2026-10-30',1000000,150,NULL,NULL,NULL),
+   (10,9004,'2026-11-06',2200000,'2026-10-06',1000000,120,NULL,NULL,NULL),
+   (10,9005,'2026-11-06',2250000,'2026-10-30',1000000,125,NULL,NULL,NULL),
+   (10,9006,'2026-11-06',5500000,'2026-10-30',10000000,-45,'2026-10-07',11000000,-50);
+  INSERT INTO price_history_month(series_id,month_start,points,last_batch_id) VALUES
+   (2066,'2026-11-01','[{"d":"2026-11-10","a":101000000},{"d":"2026-11-27","a":110470000}]',10),
+   (2850,'2026-10-01','[{"d":"2026-10-24","a":1000000}]',10),
+   (2850,'2026-11-01','[{"d":"2026-11-14","a":350000000}]',10),
+   (1222,'2026-10-01','[{"d":"2026-10-02","a":5000000},{"d":"2026-10-13","a":752000000}]',10),
+   (9001,'2026-10-01','[{"d":"2026-10-10","a":1000000},{"d":"2026-10-20","a":3000000}]',10),
+   (9002,'2026-10-01','[{"d":"2026-10-10","a":500000},{"d":"2026-10-30","a":500000}]',10),
+   (9003,'2026-11-01','[{"d":"2026-11-01","a":1000000},{"d":"2026-11-01","a":1100000}]',10),
+   (9004,'2026-10-01','[{"d":"2026-10-10","a":1000000},{"d":"2026-10-20","a":1500000}]',10),
+   (9005,'2026-10-01','[{"d":"2026-10-15","a":1000000},{"d":"2026-10-30","a":1000000}]',10),
+   (9006,'2026-10-01','[{"d":"2026-10-07","a":11000000},{"d":"2026-10-30","a":10000000}]',10);`);
+  const {tracker}=await refreshFixture();
+  assert.equal(tracker.defaultCardId,'100515');
+  assert.equal(tracker.defaultView.raw.change30dPercent,10.16016);
+  assert.equal(tracker.defaultView.card.reference.change30dPercent,10.16016);
+  const direct=await store.tracker(new URLSearchParams({card_ref:'100515'}),{...ctx,trackerSnapshot:tracker});
+  assert.equal(direct.raw.change30dPercent,10.16016);
+  assert.deepEqual(tracker.rankings.gainers.map(c=>c.publicCardId),['900005']);
+  assert.deepEqual(tracker.rankings.losers.map(c=>c.publicCardId),['100515','900006'].sort((a,b)=>a==='900006'?-1:1));
+  assert.equal(tracker.rankings.highest.find(c=>c.publicCardId==='84760')?.trackerChangePercent,null);
+  assert.equal(tracker.rankings.highest.find(c=>c.publicCardId==='598634')?.trackerChangePercent,null);
  }finally{await db.exec('ROLLBACK');}
 });

@@ -127,7 +127,8 @@ export function createPostgresStore(query) {
   const history=ids.length?await query(`SELECT h.series_id::text AS series_id,h.points FROM price_history_month h JOIN price_series s ON s.series_id=h.series_id JOIN price_ingest_batch hb ON hb.batch_id=h.last_batch_id AND hb.source_id=s.source_id AND hb.status IN ('published','superseded') WHERE h.series_id IN (${ids.map((_,i)=>'$'+(i+1)).join(',')}) AND h.month_start BETWEEN date_trunc('month',$${ids.length+1}::date)::date AND date_trunc('month',$${ids.length+2}::date)::date AND EXISTS(SELECT 1 FROM current_price_pointer p JOIN price_ingest_batch b ON b.batch_id=p.batch_id AND b.scope_code=p.scope_code AND b.source_id=s.source_id AND b.status='published' WHERE p.scope_code=hb.scope_code AND p.scope_code LIKE 'current:%') ORDER BY h.month_start`,[...ids,start,end]):[];
   const bySeries=new Map();for(const row of history){const list=typeof row.points==='string'?JSON.parse(row.points):row.points;const points=bySeries.get(row.series_id)??new Map();for(const point of list??[]){const date=point.d??point.date;const price=point.a!==undefined?usd(point.a):point.price;if(/^\d{4}-\d{2}-\d{2}$/.test(date??'')&&Number.isFinite(Number(price))&&date>=start&&date<=end)points.set(date,{date,price:Number(price)});}bySeries.set(row.series_id,points);}
   const seriesFor=ref=>{if(!ref)return [];const points=bySeries.get(String(ref.seriesId))??new Map();if(ref.priceAsOf&&ref.amount!==null)points.set(ref.priceAsOf,{date:ref.priceAsOf,price:ref.amount});return [...points.values()].sort((a,b)=>a.date.localeCompare(b.date));};
-  const monthly=raw && changeWindow(raw.priceAsOf,raw.baseline30dOn)==='30d' ? raw.change30dPercent : null;
+  const monthlyWindow=raw?changeWindow(raw.priceAsOf,raw.baseline30dOn):null;
+  const monthly=raw && raw.change30dPercent!==null && monthlyWindow && Number.parseInt(monthlyWindow,10)<=45 ? raw.change30dPercent : null;
   return {status:'available',card,raw:raw?{...raw,change30dPercent:monthly,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end,rankings};
  }
  async function listSets(params,ctx) {
@@ -154,7 +155,8 @@ export function createPostgresStore(query) {
    SELECT c.* FROM cards_all c WHERE c.game_id=$1 AND c.product_id>$2
    ORDER BY c.product_id LIMIT 100
   )
-  SELECT c.product_id AS card_ref, ranked.*, fallback.series_id AS default_series_id,
+  SELECT c.product_id AS card_ref, c.name AS card_name, ranked.*, fallback.series_id AS default_series_id,
+   fallback.has_psa10,
    CASE WHEN fallback.series_id IS NOT NULL THEN EXISTS (
     SELECT 1 FROM price_history_month h
     JOIN price_ingest_batch hb ON hb.batch_id=h.last_batch_id
@@ -167,13 +169,65 @@ export function createPostgresStore(query) {
    ) ELSE false END AS has_history
   FROM chunk c LEFT JOIN LATERAL (
    SELECT s.series_id::text AS series_id,snap.amount_micros::text AS amount_micros,
-    snap.observed_on::text AS observed_on,snap.change_30d_percent,snap.change_7d_percent
+    snap.observed_on::text AS observed_on,snap.change_30d_percent,snap.change_7d_percent,
+    snap.baseline_30d_on::text AS baseline_30d_on,snap.baseline_30d_amount_micros::text AS baseline_30d_amount_micros,
+    snap.baseline_7d_on::text AS baseline_7d_on,snap.baseline_7d_amount_micros::text AS baseline_7d_amount_micros,
+    CASE
+      WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN snap.change_30d_percent
+      WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN snap.change_7d_percent
+      ELSE NULL
+    END AS tracker_change_percent,
+    CASE
+      WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN (snap.observed_on - snap.baseline_30d_on)::text || 'd'
+      WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN (snap.observed_on - snap.baseline_7d_on)::text || 'd'
+      ELSE NULL
+    END AS tracker_change_window,
+    CASE
+      WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN '30d'
+      WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN '7d'
+      ELSE NULL
+    END AS tracker_baseline_kind,
+    (
+      SELECT COUNT(DISTINCT coalesce(point->>'d',point->>'date')) >= 2
+      FROM price_history_month history
+      JOIN price_ingest_batch history_batch ON history_batch.batch_id=history.last_batch_id
+       AND history_batch.source_id=s.source_id AND history_batch.scope_code=pub.scope_code
+       AND history_batch.status IN ('published','superseded')
+      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(history.points)='array' THEN history.points ELSE '[]'::jsonb END) point
+      WHERE history.series_id=s.series_id
+       AND history.month_start BETWEEN date_trunc('month',snap.observed_on-30)::date AND date_trunc('month',snap.observed_on)::date
+       AND coalesce(point->>'d',point->>'date') BETWEEN (snap.observed_on-30)::text AND (snap.observed_on-1)::text
+       AND coalesce(point->>'a',point->>'price') IS NOT NULL
+    ) AS has_board_history
    ${priceFrom} WHERE ${activePrice} AND s.card_ref=c.product_id AND upper(btrim(s.grader_code))='RAW'
-    AND (s.condition_code='NM' OR s.condition_code IS NULL) AND snap.amount_micros>0
+    AND (s.condition_code='NM' OR s.condition_code IS NULL) AND snap.amount_micros>=1000000
     AND c.product_type_name='Cards' AND c.has_image=2 AND btrim(coalesce(c.name,''))<>''
     AND btrim(coalesce(c.number,''))<>'' ORDER BY ${preferred} LIMIT 1
   ) ranked ON true LEFT JOIN LATERAL (
-   SELECT s.series_id,s.source_id,pub.scope_code,snap.observed_on
+   SELECT s.series_id,s.source_id,pub.scope_code,snap.observed_on,
+    EXISTS (SELECT 1 FROM price_series psa JOIN published psa_pub ON psa_pub.source_id=psa.source_id
+      JOIN price_current_snapshot psa_snap ON psa_snap.batch_id=psa_pub.batch_id AND psa_snap.series_id=psa.series_id
+      WHERE psa.card_ref=c.product_id AND psa.is_active AND psa.currency_code='USD'
+       AND upper(btrim(psa.grader_code))='PSA' AND psa.grade_min_x10=100 AND psa.grade_max_x10=100
+       AND psa_snap.amount_micros IS NOT NULL) AS has_psa10
    ${priceFrom} WHERE $3 AND ${activePrice} AND s.card_ref=c.product_id AND upper(btrim(s.grader_code))='RAW'
     AND c.product_type_name='Cards' AND c.has_image=2 AND snap.amount_micros IS NOT NULL
    ORDER BY ${preferred} LIMIT 1
