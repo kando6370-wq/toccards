@@ -40,6 +40,10 @@ kd201 从 dev Pub/Sub 订阅拉取。使用推送的环境通过 `POST /api/v1/g
 
 首购 `22803928830797046`、续费 `23741423610695467` 均按同一 dev scope、测试环境及购买标识匹配到对应订单，商店事件与扣款时间分别相差 28 毫秒和 59 毫秒。Admin「谷歌通知消息」默认筛选「正式购买」，查看这些记录请选择「测试购买」后点击「查询」。本轮复验时 Admin 要求重新登录。Play Console 的「发送测试通知」两次返回 `6795D11F`，截至上述时点，`kind=test`、`state=received_test` 的消息数为 0，通道测试消息 ID 与登录后的页面复核仍待补齐。
 
+**2026-12-09 官方测试通知与 dev Admin 验收通过。** Play Console 显示发送成功。kd201 从 dev 主题收到两条 `testNotification`，状态均为 `received_test`。按北京时间，消息 `23652893582550646` 于 10:49:08.923 触发，10:49:10.160 入库。消息 `23654061413936173` 于 10:49:21.617 触发，10:49:27.888 入库，耗时 6.271 秒。
+
+在已登录的 dev Admin「数据统计 → 谷歌通知消息」，选择「通道测试」并按消息 ID `23654061413936173` 查询，列表返回 1 条。详情显示 `TestNotification`、`已收到测试通知`，来源为 `projects/tcg-card-2072d/topics/play-rtdn-dev`，包名为 `com.kando.kandoApp.beta`。在「测试购买」按 `22803928830797046` 查询也返回 1 条。详情显示 `SUBSCRIPTION_PURCHASED · 4`、`新订阅购买`、`已处理`，订单号与已对账的首购订单一致。
+
 ### dev 周订阅与年订阅（2026-12-02）
 
 Google Play 回读 `com.kando.kandoApp.beta` 的 `cardai.dev`，`cardai-dev-weekly-auto-v2` 为 `ACTIVE / P1W`，`cardai-dev-yearly-auto-v2` 为 `ACTIVE / P1Y`。美国区分别为每周 USD 4.99、每年 USD 69.99。旧的两个 `-auto` 方案均为 `INACTIVE / P1M`。其他地区以 Play 设备报价为准。
