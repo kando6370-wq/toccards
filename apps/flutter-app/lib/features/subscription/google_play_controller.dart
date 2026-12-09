@@ -185,6 +185,9 @@ final playBillingProvider = Provider<InAppPurchasePlatform>((ref) {
   InAppPurchaseAndroidPlatform.registerPlatform();
   return InAppPurchasePlatform.instance;
 });
+final playBoundEvidenceProvider = Provider(
+  (ref) => const MethodChannelAndroidPlayIntegrity().boundEvidence,
+);
 final playOwnedPurchasesProvider =
     Provider<Future<List<PurchaseDetails>> Function()>((ref) {
       ref.watch(playBillingProvider);
@@ -193,7 +196,7 @@ final playOwnedPurchasesProvider =
             InAppPurchasePlatformAddition.instance
                 as InAppPurchaseAndroidPlatformAddition;
         final owned = await addition.queryPastPurchases();
-        if (owned.error != null) throw StateError('Google Play unavailable');
+        if (owned.error != null) throw Exception('Google Play unavailable');
         return owned.pastPurchases;
       };
     });
@@ -247,10 +250,13 @@ final playCatalogProvider = FutureProvider.autoDispose
 class PlayController extends AsyncNotifier<PlayPolicy> {
   AuthSession? _session;
   StreamSubscription<List<PurchaseDetails>>? _purchases;
-  final _inFlight = <String, Future<String>>{};
+  Future<PlayPolicy>? _policyLoad;
+  int? _inventoryRevision;
+  List<String>? _verifiedTokens;
   final _events = StreamController<String>.broadcast();
   Stream<String> get events => _events.stream;
   int _generation = 0;
+  int _refreshRequest = 0;
   String? _boundSession;
   Timer? _expiry;
   int? _reportingGeneration;
@@ -259,7 +265,9 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     final session = ref.watch(authControllerProvider.select((a) => a.session));
     final generation = ++_generation;
     _session = session;
-    _inFlight.clear();
+    _policyLoad = null;
+    _inventoryRevision = null;
+    _verifiedTokens = null;
     _boundSession = null;
     ref.onDispose(() {
       _generation++;
@@ -272,21 +280,142 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         session?.platform != AppPlatform.android) {
       return const PlayPolicy();
     }
-    return _loadSessionPolicy(session!, generation);
+    return _queuePolicy(session!, generation);
+  }
+
+  Future<PlayPolicy> _queuePolicy(
+    AuthSession session,
+    int generation, {
+    bool verify = false,
+  }) {
+    final previous = _policyLoad;
+    Future<PlayPolicy> load() async {
+      if (previous != null) {
+        try {
+          await previous;
+        } catch (_) {
+          /* This call retries with a fresh store snapshot. */
+        }
+      }
+      if (generation != _generation) return const PlayPolicy();
+      return _loadSessionPolicy(session, generation, verify: verify);
+    }
+
+    final next = _policyLoad = load();
+    return next.whenComplete(() {
+      if (identical(_policyLoad, next)) _policyLoad = null;
+    });
+  }
+
+  Future<List<String>> _ownedTokens() async {
+    final items = await ref.read(playOwnedPurchasesProvider)();
+    final tokens = <String>{};
+    for (final item in items) {
+      if (item.status != PurchaseStatus.purchased &&
+          item.status != PurchaseStatus.restored) {
+        continue;
+      }
+      final evidence = item.verificationData;
+      if (evidence.source != 'google_play' ||
+          evidence.serverVerificationData.isEmpty) {
+        throw const FormatException('Missing Google Play purchase token');
+      }
+      tokens.add(evidence.serverVerificationData);
+    }
+    return tokens.toList()..sort();
   }
 
   Future<PlayPolicy> _loadSessionPolicy(
     AuthSession session,
-    int generation,
-  ) async {
+    int generation, {
+    required bool verify,
+  }) async {
     final owner = session.dataSpaceId;
     final scope = owner == null || owner.isEmpty
         ? null
         : 'google_play:${AppConfig.environment.name}:${session.ownerType.name}:$owner';
     const storage = SecureSubscriptionEntitlementCacheStorage();
+    List<String>? tokens;
+    // Paid evidence follows the store. Free offers and legacy-free eligibility belong to the app account.
+    String cacheScope() => tokens?.isNotEmpty == true
+        ? 'google_play:${AppConfig.environment.name}:current-purchases'
+        : scope!;
+    String? inventoryKey(AppPremiumState state) => tokens == null
+        ? null
+        : const Uuid().v5(
+            Namespace.url.value,
+            [if (state != AppPremiumState.premium) scope, ...tokens].join('\n'),
+          );
     final PlayPolicy policy;
     try {
-      policy = await _readPolicy(session, generation, rebind: true);
+      var data = await _readPolicy(session, generation);
+      if (generation != _generation) return const PlayPolicy();
+      final binding = data['installation_binding'];
+      if (binding is String) {
+        try {
+          tokens = await _ownedTokens();
+        } on Exception {
+          final policy = PlayPolicy.fromJson(data);
+          if (policy.metered != false) rethrow;
+          return PlayPolicy(metered: false, legacyFree: policy.legacyFree);
+        }
+        if (generation != _generation) return const PlayPolicy();
+        final revision = data['inventory_revision'];
+        if (revision is! int) {
+          throw const FormatException('Missing Google Play inventory revision');
+        }
+        if (revision != _inventoryRevision ||
+            !listEquals(_verifiedTokens, tokens) ||
+            (verify && tokens.isNotEmpty)) {
+          final body = <String, Object?>{
+            'session_id': binding,
+            'expected_revision': revision,
+            'purchase_tokens': tokens,
+          };
+          if (tokens.isNotEmpty) {
+            try {
+              final device = await ref
+                  .read(authStorageProvider)
+                  .readOrCreateDeviceId();
+              if (generation != _generation) return const PlayPolicy();
+              final proof = await ref.read(playBoundEvidenceProvider)(
+                deviceId: device,
+                sessionId: binding,
+                requestContext: [
+                  'current-purchases',
+                  revision,
+                  ...tokens,
+                ].join('\n'),
+              );
+              body.addAll({
+                'device_id': device,
+                'request_nonce': proof?.requestNonce,
+                'integrity_token': proof?.token,
+              });
+            } on Exception {
+              // Submit the observed list so the server can still remove purchases absent from this account.
+              debugPrint('Unable to attest the current Google Play purchases');
+            }
+          }
+          if (generation != _generation) return const PlayPolicy();
+          data = await _call(
+            session,
+            'POST',
+            '/entitlements/google/play',
+            body: body,
+          );
+          if (generation != _generation) return const PlayPolicy();
+          if (data['inventory_revision'] != revision + 1) {
+            throw const FormatException('Stale Google Play inventory');
+          }
+          _inventoryRevision = revision + 1;
+          _verifiedTokens = tokens;
+        }
+      }
+      policy = PlayPolicy.fromJson(data);
+      if (data['singular_delivery'] == true) {
+        unawaited(_reportFirstCharge(session, generation));
+      }
     } on DioException catch (error) {
       final unavailable = switch (error.type) {
         DioExceptionType.badResponse =>
@@ -295,20 +424,28 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         _ => true,
       };
       if (!unavailable || generation != _generation || scope == null) rethrow;
-      final cached = await storage.readForScope(scope);
-      if (cached == null || generation != _generation) rethrow;
+      tokens ??= await _ownedTokens();
+      if (generation != _generation) rethrow;
+      final cached = await storage.readForScope(cacheScope());
+      if (cached == null ||
+          generation != _generation ||
+          cached.originalTransactionId != inventoryKey(cached.state)) {
+        rethrow;
+      }
       _scheduleExpiry(cached.expiresAt, generation);
       // Offline evidence controls presentation only. No sales, build or quota policy is restored.
       return PlayPolicy(offlineEntitlement: cached);
     }
     if (generation != _generation) return policy;
     if (scope != null) {
+      final verifiedState = policy.legacyFree && !policy.premium
+          ? AppPremiumState.unknown
+          : policy.entitlementState;
       final cached = VerifiedEntitlementCache(
-        state: policy.legacyFree && !policy.premium
-            ? AppPremiumState.unknown
-            : policy.entitlementState,
+        state: verifiedState,
         verifiedAt: DateTime.now().toUtc(),
         productId: policy.product,
+        originalTransactionId: inventoryKey(verifiedState),
         expiresAt: DateTime.tryParse(policy.expires ?? ''),
         isLifetime:
             policy.premium &&
@@ -316,7 +453,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
             (policy.product?.isNotEmpty ?? false),
       );
       try {
-        await storage.writeForScope(scope, cached);
+        await storage.writeForScope(cacheScope(), cached);
       } on Exception {
         debugPrint('Unable to cache Google Play entitlement');
       }
@@ -333,7 +470,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
           .listen(
             (items) async {
               try {
-                final result = await _process(session, items, generation);
+                final result = await _process(items, generation);
                 if (result != null && generation == _generation) {
                   _events.add(result);
                 }
@@ -351,7 +488,6 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
               }
             },
           );
-      unawaited(restore(silent: true));
     }
     return policy;
   }
@@ -361,7 +497,6 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     String method,
     String path, {
     Map<String, Object?>? body,
-    String? requestId,
   }) async {
     final result = await ref
         .read(playDioProvider)
@@ -372,10 +507,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
             method: method,
             validateStatus: (code) =>
                 code == 401 || (code != null && code >= 200 && code < 300),
-            headers: {
-              'Authorization': 'Bearer ${session.accessToken}',
-              if (requestId != null) 'Idempotency-Key': requestId,
-            },
+            headers: {'Authorization': 'Bearer ${session.accessToken}'},
           ),
         );
     if (result.statusCode == 401) {
@@ -391,15 +523,13 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     return (result.data?['data'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
-  Future<PlayPolicy> _readPolicy(
+  Future<Map<String, dynamic>> _readPolicy(
     AuthSession session,
-    int generation, {
-    bool rebind = false,
-  }) async {
+    int generation,
+  ) async {
     var data = await _call(session, 'GET', '/entitlements/google/play');
     final binding = data['installation_binding'];
-    if (rebind &&
-        generation == _generation &&
+    if (generation == _generation &&
         binding is String &&
         _boundSession != binding) {
       try {
@@ -410,8 +540,10 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
           final device = await ref
               .read(authStorageProvider)
               .readOrCreateDeviceId();
-          final proof = await const MethodChannelAndroidPlayIntegrity()
-              .boundEvidence(deviceId: device, sessionId: binding);
+          final proof = await ref.read(playBoundEvidenceProvider)(
+            deviceId: device,
+            sessionId: binding,
+          );
           if (proof?.token != null && generation == _generation) {
             await _call(
               session,
@@ -435,13 +567,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         /* Keep the server's last verified policy and retry on resume. */
       }
     }
-    final policy = PlayPolicy.fromJson(data);
-    if (generation == _generation) {
-      if (data['singular_delivery'] == true) {
-        unawaited(_reportFirstCharge(session, generation));
-      }
-    }
-    return policy;
+    return data;
   }
 
   void _scheduleExpiry(DateTime? expiry, int generation) {
@@ -450,7 +576,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     _expiry = Timer(expiry.difference(DateTime.now()), () {
       if (generation != _generation) return;
       state = const AsyncData(PlayPolicy());
-      unawaited(refresh());
+      unawaited(refresh(verify: true));
     });
   }
 
@@ -506,16 +632,35 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     }
   }
 
-  Future<void> refresh() async {
-    final session = _session, generation = _generation;
-    if (session?.platform != AppPlatform.android) return;
+  Future<PlayPolicy> _refreshCurrent({bool verify = false}) async {
+    final session = _session,
+        generation = _generation,
+        request = ++_refreshRequest;
+    if (session?.platform != AppPlatform.android) return const PlayPolicy();
+    if (state.current?.entitlementState == AppPremiumState.premium) {
+      state = const AsyncLoading();
+    }
     try {
-      final p = await _loadSessionPolicy(session!, generation);
-      if (generation == _generation) state = AsyncData(p);
-    } on Exception catch (error, stack) {
-      if (generation != _generation) return;
-      if (!state.hasValue) rethrow;
+      final policy = await _queuePolicy(session!, generation, verify: verify);
+      if (generation != _generation || request != _refreshRequest) {
+        return const PlayPolicy();
+      }
+      state = AsyncData(policy);
+      return policy;
+    } catch (error, stack) {
+      if (generation != _generation || request != _refreshRequest) {
+        return const PlayPolicy();
+      }
       state = AsyncError(error, stack);
+      rethrow;
+    }
+  }
+
+  Future<void> refresh({bool verify = false}) async {
+    try {
+      await _refreshCurrent(verify: verify);
+    } on Exception {
+      // Callers read the failed policy as unknown until the next refresh.
     }
   }
 
@@ -627,7 +772,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
   Future<bool> buy(SubscriptionPageType placement, PlayChoice selected) async {
     final generation = _generation, session = _session;
     if (session == null) return false;
-    final policy = await _readPolicy(session, generation);
+    final policy = await _refreshCurrent();
     if (generation != _generation || policy.account == null || !policy.sales) {
       return false;
     }
@@ -653,82 +798,46 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         );
   }
 
-  Future<String?> _process(
-    AuthSession session,
-    List<PurchaseDetails> items,
-    int generation,
-  ) async {
+  Future<String?> _process(List<PurchaseDetails> items, int generation) async {
     String? status;
-    var verifiedPremium = false;
-    DioException? verificationError;
     for (final item in items) {
       if (generation != _generation) return null;
-      if (item.status == PurchaseStatus.pending) {
-        status = 'Payment pending';
-        continue;
-      }
-      if (item.status == PurchaseStatus.canceled) {
-        status = 'Purchase canceled';
-        continue;
-      }
-      if (item.status == PurchaseStatus.error) {
-        status = 'Purchase could not be completed';
-        continue;
-      }
-      final token = item.verificationData.serverVerificationData;
-      if (token.isEmpty || item.verificationData.source != 'google_play') {
-        continue;
-      }
-      try {
-        status = await (_inFlight[token] ??= _verify(session, token, generation)
-            .whenComplete(() {
-              if (generation == _generation) _inFlight.remove(token);
-            }));
-        verifiedPremium = verifiedPremium || status == 'Premium is active';
-      } on DioException catch (error) {
-        verificationError = error;
+      switch (item.status) {
+        case PurchaseStatus.pending:
+          status = 'Payment pending';
+        case PurchaseStatus.canceled:
+          status = 'Purchase canceled';
+        case PurchaseStatus.error:
+          status = 'Purchase could not be completed';
+        case PurchaseStatus.purchased:
+        case PurchaseStatus.restored:
+          if (item.verificationData.source == 'google_play' &&
+              item.verificationData.serverVerificationData.isNotEmpty) {
+            final policy = await _refreshCurrent(verify: true);
+            if (policy.package == null) {
+              throw Exception('Google Play verification unavailable');
+            }
+            return policy.premium ? 'Premium is active' : 'Purchase synced';
+          }
       }
     }
-    if (verifiedPremium) return 'Premium is active';
-    if (verificationError != null) throw verificationError;
     return status;
   }
 
-  Future<String> _verify(
-    AuthSession session,
-    String token,
-    int generation,
-  ) async {
-    final data = await _call(
-      session,
-      'POST',
-      '/entitlements/google/verify',
-      body: {'purchase_token': token},
-      requestId: const Uuid().v4(),
-    );
-    if (generation == _generation) await refresh();
-    return data['premium'] == true
-        ? 'Premium is active'
-        : data['state'] == 'PENDING'
-        ? 'Payment pending'
-        : 'Purchase synced';
-  }
-
-  Future<String> restore({bool silent = false}) async {
-    final session = _session, generation = _generation;
-    if (session?.platform != AppPlatform.android) {
-      return 'Unable to sync with Google Play. Please retry.';
-    }
+  Future<String> restore() async {
     try {
-      final owned = await ref.read(playOwnedPurchasesProvider)();
-      return await _process(session!, owned, generation) ??
-          'No subscription found. Check your Play and app accounts.';
-    } catch (e) {
-      if (silent) return 'Sync pending';
-      if (e is DioException && e.response?.statusCode == 403) {
-        return 'This purchase cannot be restored to this account. Contact support.';
+      final policy = await _refreshCurrent(verify: true);
+      if (policy.premium) return 'Premium is active';
+      if (policy.package != null) {
+        return 'No subscription found. Check your Google Play account.';
       }
-      return 'Unable to sync with Google Play. Please retry.';
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 403) {
+        return 'Google Play could not verify this purchase. Please retry.';
+      }
+    } on Exception {
+      // Billing or device verification is unavailable. Do not report an empty store inventory.
     }
+    return 'Unable to sync with Google Play. Please retry.';
   }
 }

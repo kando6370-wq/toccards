@@ -30,7 +30,7 @@ let fixtureResponse: ((url: string) => Response | Promise<Response> | undefined)
 beforeEach(() => { fixtureResponse = undefined; });
 beforeAll(async () => {
   db = await PGliteDatabase.create();
-  for (const name of ["0000_business_schema", "0001_price_domain", "0006_mutation_lock", "0014_subscription_display_config", "0018_platform_account_isolation", "0019_google_play_subscriptions", "0020_google_play_first_charge", "0021_google_play_notification_details", "0022_google_play_guest_owners", "0024_drop_google_play_test_space"]) {
+  for (const name of ["0000_business_schema", "0001_price_domain", "0006_mutation_lock", "0014_subscription_display_config", "0018_platform_account_isolation", "0019_google_play_subscriptions", "0020_google_play_first_charge", "0021_google_play_notification_details", "0022_google_play_guest_owners", "0024_drop_google_play_test_space", "0025_google_play_session_inventory"]) {
     await db.exec(readFileSync(new URL(`../db/postgres/migrations/${name}.sql`, import.meta.url), "utf8"));
   }
   const key = generateKeyPairSync("rsa", {modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"}).toString();
@@ -184,6 +184,90 @@ it("grants verified test purchases to their bound account on purchase and restor
       .toMatchObject({store_kind:"test",token_encrypted:expect.not.stringContaining("test-purchase")});
   } finally { testPurchase = false; }
 });
+it("follows this session's Play purchases across guest and email login without moving the order", async () => {
+  const pkg = 'com.fixture.current', certificate = 'A'.repeat(43);
+  const bindings = { ...env, GOOGLE_PLAY_PACKAGE_NAME:pkg, ANDROID_PLAY_PACKAGE_NAME:pkg,
+    ANDROID_PLAY_CERTIFICATE_SHA256_DIGESTS:certificate, ANDROID_PLAY_SERVICE_ACCOUNT_EMAIL:'current@fixture.invalid',
+    ANDROID_PLAY_SERVICE_ACCOUNT_PRIVATE_KEY:env.GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY };
+  const target = googlePlayScope(bindings)!, guest = 'current-guest';
+  const receipt = 'guest-current-purchase', purchaseOwner = 'guest:'+guest;
+  await db.query("INSERT INTO anonymous_account(id,device_id,platform,status,created_at) VALUES($1,$1,'android','active',$2)", [guest,past]);
+  await db.query('SELECT google_play_prepare_rollout($1,$2,222)',[target,past]);
+  await db.query('UPDATE google_play_rollout SET metering_enabled=true WHERE scope=$1',[target]);
+  const build = {package_name:pkg, version_code:235, certificate_digest:certificate, verified_at:past};
+  await insertPlatformSession(db,build,"INSERT INTO session(id,owner_type,owner_id,platform,refresh_token,expires_at,created_at) VALUES(?,'anonymous',?,'android',?,?,?)",guest,guest,guest,future,past).run();
+  const password = 'current-fixture-password';
+  await db.query('UPDATE "user" SET password_hash=$1 WHERE id=\'identity\'',[await hashPassword(password)]);
+  await db.query("INSERT INTO google_play_product(scope,product_id,base_plan_id,revenue_event) VALUES($1,'premium','monthly','current')",[target]);
+  await db.query("INSERT INTO portfolio_folder(id,owner_type,owner_id,name,is_default,created_at,updated_at) SELECT 'current-home','user','android','Main',1,$1,$1 WHERE NOT EXISTS (SELECT 1 FROM portfolio_folder WHERE owner_type='user' AND owner_id='android' AND is_default=1)",[past]);
+  const buyerRef = await accountRef(bindings,target,purchaseOwner);
+  const nonce = 'current-request-nonce', device = 'test-installation';
+  let requestHash = '', purchaseState = 'ACTIVE';
+  fixtureResponse = url => url.includes(':decodeIntegrityToken') ? Response.json({tokenPayloadExternal:{
+    requestDetails:{requestPackageName:pkg,requestHash,timestampMillis:String(Date.now())},
+    appIntegrity:{appRecognitionVerdict:'PLAY_RECOGNIZED',packageName:pkg,certificateSha256Digest:[certificate],versionCode:'235'},
+    deviceIntegrity:{deviceRecognitionVerdict:['MEETS_DEVICE_INTEGRITY']},accountDetails:{appLicensingVerdict:'LICENSED'}}}) :
+    url.includes('/subscriptionsv2/tokens/') ? Response.json({kind:'androidpublisher#subscriptionPurchaseV2',
+      subscriptionState:'SUBSCRIPTION_STATE_'+purchaseState, acknowledgementState:'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED',
+      externalAccountIdentifiers:{obfuscatedExternalAccountId:buyerRef},lineItems:[{...plan,latestSuccessfulOrderId:'GPA.current'}]}) : undefined;
+  const guestJwt = await signAccessToken({owner_type:'anonymous',owner_id:guest,session_id:guest},env.JWT_SECRET);
+  let emailJwt: string;
+  async function call(session: string, body?: object, path = 'entitlements/google/play') {
+    const jwt = session === guest ? guestJwt : emailJwt;
+    return app.request('/api/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+jwt,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined},bindings);
+  }
+  async function snapshot(session: string, tokens: string[], revision: number, signedTokens = tokens) {
+    const content = [device,'android',nonce,session,'current-purchases',String(revision),...signedTokens].join('\n');
+    requestHash = Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content))).toString('base64url');
+    return call(session,{session_id:session,purchase_tokens:tokens,expected_revision:revision,device_id:device,request_nonce:nonce,integrity_token:'proof'});
+  }
+  expect(await syncPurchase(bindings,target,receipt,purchaseOwner)).toMatchObject({premium:true});
+  expect(await (await call(guest)).json()).toMatchObject({data:{premium:true}});
+  const newGuestHeaders = new Headers({'X-Play-Current-Purchases':'1'});
+  expect((await googlePlayAccess(bindings,{...owner,owner_type:'anonymous',user_id:null,owner_id:guest,data_space_id:guest,session_id:guest},newGuestHeaders)).premium).toBe(false);
+  const login = await call(guest,{email:'fixture@example.invalid',password,platform:'android'},'auth/login');
+  expect(login.status).toBe(200);
+  const {data: signedIn} = await login.json() as {data:{access_token:string;refresh_token:string}};
+  emailJwt = signedIn.access_token;
+  const {data: {installation_binding: email}} = await (await call('user')).json() as {data:{installation_binding:string}};
+  const loggedIn = await snapshot(email,[receipt],0);
+  expect(loggedIn.status).toBe(200);
+  expect(await loggedIn.json()).toMatchObject({data:{premium:true,inventory_revision:1}});
+  expect((await call(email,undefined,'portfolio/performance')).status).toBe(200);
+  expect(await (await snapshot(email,[],1)).json()).toMatchObject({data:{premium:false,inventory_revision:2}});
+  expect((await call(email,undefined,'portfolio/performance')).status).toBe(403);
+  expect((await snapshot(email,[receipt],1)).status).toBe(409);
+  expect((await snapshot(email,[receipt],2,['different-token'])).status).toBe(403);
+  expect(await (await call(email)).json()).toMatchObject({data:{premium:false}});
+  expect(await (await snapshot(guest,[],0)).json()).toMatchObject({data:{premium:false}});
+  expect(await (await snapshot(guest,[receipt],1)).json()).toMatchObject({data:{premium:true}});
+  expect(await (await call(email)).json()).toMatchObject({data:{premium:false}});
+  expect((await call(email,{refresh_token:signedIn.refresh_token},'auth/logout')).status).toBe(200);
+  expect((await call(email)).status).toBe(401);
+  expect(await (await call(guest)).json()).toMatchObject({data:{premium:true}});
+  const previousResponse = fixtureResponse;
+  let release!: () => void, started!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const checking = new Promise<void>(resolve => { started = resolve; });
+  fixtureResponse = async url => {
+    if (url.includes('/subscriptionsv2/tokens/')) { started(); await pending; }
+    return previousResponse(url) ?? Response.json({access_token:'fixture-google-auth',expires_in:3600});
+  };
+  const slow = snapshot(guest,[receipt],2);
+  await checking;
+  try {
+    expect(await (await snapshot(guest,[],3)).json()).toMatchObject({data:{premium:false}});
+  } finally { release(); }
+  expect((await slow).status).toBe(409);
+  expect(await (await call(guest)).json()).toMatchObject({data:{premium:false}});
+  fixtureResponse = previousResponse;
+  expect(await (await snapshot(guest,[receipt],4)).json()).toMatchObject({data:{premium:true}});
+  purchaseState='ON_HOLD';
+  await syncPurchase(bindings,target,receipt);
+  expect(await (await call(guest)).json()).toMatchObject({data:{premium:false}});
+  expect((await db.query('SELECT owner_id FROM google_play_order WHERE scope=$1',[target])).rows).toEqual([{owner_id:purchaseOwner}]);
+});
+
 it("clips a final refund to the unpaid balance and preserves previously processed partial refunds",() => {
   const facts=orderFacts({...order,orderHistory:{...order.orderHistory,refundEvent:{eventTime:future,refundDetails:{total:order.total}}}},order.orderId);
   expect(facts.events.map(item=>item.amount)).toEqual([4990000,1000000,3990000]);
