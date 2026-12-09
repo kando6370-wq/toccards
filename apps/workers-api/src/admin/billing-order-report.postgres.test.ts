@@ -163,3 +163,41 @@ it("finds notifications by a verified chain order across linked tokens and keeps
   expect(await data(`${notifications}?event_kind=refund_review`)).toMatchObject({ total: 2 });
   expect(await data(`${notifications}/options`)).toMatchObject({ kinds: ["refund_review:7", "refund_review:unverified", "voided:2"] });
 });
+
+it("distinguishes base plans in notification rows, details and filters while keeping parent SKU searches", async () => {
+  const product = "cardai.dev", weekly = "cardai-dev-weekly-auto-v2", yearly = "cardai-dev-yearly-auto-v2";
+  const weeklySku = `${product} / ${weekly}`, yearlySku = `${product} / ${yearly}`;
+  await db.exec("BEGIN");
+  try {
+    await db.prepare(`UPDATE google_play_purchase SET product_id=?,base_plan_id=CASE WHEN token_hash='first' THEN ? ELSE ? END
+      WHERE scope=? AND store_kind='test'`).bind(product, weekly, yearly, playScope).run();
+    await db.prepare("UPDATE google_play_order SET product_id=?,base_plan_id=? WHERE scope=? AND store_kind='test'")
+      .bind(product, weekly, playScope).run();
+    await db.prepare(`INSERT INTO google_play_purchase(scope,token_hash,token_encrypted,chain_id,store_kind,product_id,base_plan_id)
+      VALUES (?,'annual','sealed-fixture','annual-chain','test',?,?)`).bind(playScope, product, yearly).run();
+    for (const [id, purchase, kind, snapshot] of [
+      ["weekly", "first", "subscription:4", { subscriptionNotification: { subscriptionId: product } }],
+      ["yearly", "annual", "subscription:2", { subscriptionNotification: {} }],
+      ["changed-plan", "current", "subscription:2", { subscriptionNotification: { subscriptionId: product } }],
+      ["different-product", "first", "subscription:2", { subscriptionNotification: { subscriptionId: "legacy.sub" } }],
+      ["unverified", null, "subscription:4", { subscriptionNotification: { subscriptionId: product } }],
+      ["one-time", null, "one_time:1", { oneTimeProductNotification: { sku: "coins.pack" } }],
+    ] as const) {
+      await db.prepare(`INSERT INTO google_play_inbox(scope,topic,message_id,kind,token_hash,event_at,received_at,state,redacted_payload)
+        VALUES (?,'pubsub',?,?,?,?,?,'processed',?::jsonb)`).bind(playScope, id, kind, purchase, stamp(7), stamp(7), JSON.stringify(snapshot)).run();
+    }
+    const bySku = (sku: string) => data(`${notifications}?${new URLSearchParams({ sku })}`);
+    const detail = (id: string) => data(`${notifications}/detail?topic=pubsub&message_id=${id}`);
+    expect(await bySku(weeklySku)).toMatchObject({ total: 2, rows: [{ message_id: "weekly", sku: weeklySku }, { message_id: "refund-1", sku: weeklySku }] });
+    expect(await bySku(yearlySku)).toMatchObject({ total: 1, rows: [{ message_id: "yearly", sku: yearlySku }] });
+    expect(await bySku(product)).toMatchObject({ total: 5 });
+    expect(await detail("refund-1")).toMatchObject({ sku: weeklySku });
+    expect(await detail("changed-plan")).toMatchObject({ sku: product });
+    expect(await detail("unverified")).toMatchObject({ sku: product });
+    expect(await detail("different-product")).toMatchObject({ sku: "legacy.sub" });
+    expect(await detail("one-time")).toMatchObject({ sku: "coins.pack" });
+    expect(await data(`${notifications}/options`)).toMatchObject({ skus: [product, weeklySku, yearlySku, "coins.pack", "legacy.sub"] });
+  } finally {
+    await db.exec("ROLLBACK");
+  }
+});

@@ -5,6 +5,7 @@ export type AndroidIntegrityBinding = {
   deviceId: string;
   requestNonce: string;
   sessionId?: string;
+  requestContext?: string;
 };
 
 export type AndroidPlayBuild = {
@@ -67,7 +68,7 @@ export async function verifyAndroidInstallation(
     const timestamp = Number(request?.timestampMillis);
     const expectedHash = base64Url(new Uint8Array(await crypto.subtle.digest(
       "SHA-256",
-      new TextEncoder().encode([binding.deviceId, "android", binding.requestNonce, ...(binding.sessionId ? [binding.sessionId] : [])].join("\n")),
+      new TextEncoder().encode([binding.deviceId, "android", binding.requestNonce, ...(binding.sessionId ? [binding.sessionId] : []), ...(binding.requestContext ? [binding.requestContext] : [])].join("\n")),
     )));
     const age = now.getTime() - timestamp;
     if (

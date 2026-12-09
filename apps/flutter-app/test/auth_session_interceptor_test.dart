@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kando_app/features/auth/auth_models.dart';
@@ -11,6 +13,29 @@ import 'package:kando_app/shared/api/api_request_id.dart';
 import 'package:kando_app/shared/api/api_request_log.dart';
 
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    test(
+      'protected requests opt into current Play purchases only on Android: $platform',
+      () async {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        final adapter = _AuthRetryAdapter(
+          refreshSucceeds: true,
+          acceptedAccessToken: 'valid',
+        );
+        final dio = _dio(adapter, _MemoryAuthStorage(_session('valid')));
+        addTearDown(dio.close);
+        await dio.get<Object?>(
+          '/portfolio/items',
+          options: Options(headers: {'Authorization': 'Bearer valid'}),
+        );
+        expect(adapter.currentPlayHeaders, [
+          platform == TargetPlatform.android ? '1' : null,
+        ]);
+      },
+    );
+  }
+
   test(
     'refreshes and retries once because an active app session must survive the 15 minute access-token lifetime',
     () async {
@@ -223,6 +248,7 @@ class _AuthRetryAdapter implements HttpClientAdapter {
   final String acceptedAccessToken;
   final List<String> paths = [];
   final List<String?> authorizationHeaders = [];
+  final List<String?> currentPlayHeaders = [];
   final List<String?> requestIds = [];
 
   @override
@@ -233,6 +259,9 @@ class _AuthRetryAdapter implements HttpClientAdapter {
   ) async {
     paths.add(options.uri.path);
     authorizationHeaders.add(options.headers['Authorization'] as String?);
+    currentPlayHeaders.add(
+      options.headers['X-Play-Current-Purchases'] as String?,
+    );
     requestIds.add(options.headers[apiRequestIdHeader] as String?);
 
     if (options.uri.path.endsWith('/auth/token/refresh')) {

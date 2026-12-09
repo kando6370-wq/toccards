@@ -12,6 +12,7 @@ export type LinuxRuntime = {
   port: number;
   scheduledTaskIntervalMs: number;
   extensionTrustProxy: boolean;
+  playPullSubscription?: string;
 };
 
 export function loadLinuxRuntime(source: NodeJS.ProcessEnv = process.env): LinuxRuntime {
@@ -27,6 +28,16 @@ export function loadLinuxRuntime(source: NodeJS.ProcessEnv = process.env): Linux
   const androidDevelopmentProof = optional(source, "ANDROID_INTEGRITY_ALLOW_DEVELOPMENT");
   if (androidDevelopmentProof && androidDevelopmentProof !== "true" && androidDevelopmentProof !== "false") {
     throw new Error("ANDROID_INTEGRITY_ALLOW_DEVELOPMENT must be true or false");
+  }
+  const playPullSubscription = optional(source, "GOOGLE_PLAY_PULL_SUBSCRIPTION");
+  if (playPullSubscription) {
+    const topic = required(source, "GOOGLE_PLAY_TOPIC");
+    if (!/^projects\/[\w-]+\/subscriptions\/[\w.~-]+$/.test(playPullSubscription) ||
+        !/^projects\/[\w-]+\/topics\/[\w.~-]+$/.test(topic)) {
+      throw new Error("Google Play pull requires full subscription and topic resource names");
+    }
+    for (const name of ["GOOGLE_PLAY_PACKAGE_NAME", "GOOGLE_PLAY_PUBLISHER_EMAIL", "GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY",
+      "GOOGLE_PLAY_TOKEN_HASH_KEY", "GOOGLE_PLAY_ENCRYPTION_KEYS"]) required(source, name);
   }
   const requestsPerMinute = positiveInteger(source, "EXTENSION_RECOGNITION_REQUESTS_PER_MINUTE", 60);
   const vectorRecognition = createHttpVectorRecognition(
@@ -92,6 +103,7 @@ export function loadLinuxRuntime(source: NodeJS.ProcessEnv = process.env): Linux
   return {
     env,
     database,
+    playPullSubscription,
     extensionTrustProxy: trustProxy === "true",
     hostname: optional(source, "HOST") ?? "0.0.0.0",
     port: positiveInteger(source, "PORT", 3000),

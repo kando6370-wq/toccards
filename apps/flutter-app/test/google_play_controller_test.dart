@@ -20,6 +20,7 @@ import 'package:kando_app/features/subscription/subscription_page.dart';
 import 'package:kando_app/features/subscription/startup_subscription_gate.dart';
 import 'package:kando_app/features/subscription/scan_quota_controller.dart';
 import 'package:kando_app/features/auth/auth_controller.dart';
+import 'package:kando_app/features/auth/android_play_integrity.dart';
 import 'package:kando_app/features/auth/auth_models.dart';
 import 'package:kando_app/features/subscription/google_play_controller.dart';
 import 'package:kando_app/features/subscription/google_play_display.dart';
@@ -33,10 +34,12 @@ import 'package:kando_app/shared/api/api_environment.dart';
 import 'package:kando_app/shared/portfolio/portfolio_api_client.dart';
 import 'package:kando_app/shared/portfolio/portfolio_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'subscription_display_fixtures.dart' show displayCopyDto, displayDto;
 import 'support/home_fixture_asset_bundle.dart';
 import 'support/in_memory_auth_storage.dart';
+import 'support/load_inter_fonts.dart';
 import 'support/mock_home_repository.dart';
 
 AuthSession _session(String id, [OwnerType ownerType = OwnerType.user]) =>
@@ -138,6 +141,8 @@ class _Server implements HttpClientAdapter {
   final catalogs = <String>[];
   final admitted = <Map<String, String>>[];
   int verifications = 0, acknowledgements = 0;
+  final grants = <Object?, bool>{};
+  final revisions = <Object?, int>{};
   final secondOwner = Completer<void>();
   final firstHandoff = Completer<void>();
   @override
@@ -149,11 +154,31 @@ class _Server implements HttpClientAdapter {
     final who = options.headers['Authorization'];
     Object? data;
     if (options.path == '/entitlements/google/play') {
-      if (policyDenial != null)
+      if (policyDenial != null) {
         return ResponseBody.fromString('', policyDenial!);
+      }
       if (policyUnavailable) return ResponseBody.fromString('', 503);
       if (who == 'Bearer second') await secondOwner.future;
+      if (options.method == 'POST') {
+        final tokens = options.data['purchase_tokens'] as List<String>;
+        final revision = revisions[who] ?? 0;
+        expectSync(options.data['expected_revision'], revision);
+        expectSync(options.data['session_id'], who);
+        revisions[who] = revision + 1;
+        if (tokens.isNotEmpty) {
+          verifications++;
+          expectSync(
+            options.data['integrity_token'],
+            ['current-purchases', revision, ...tokens].join('\n'),
+          );
+          if (verifyDenial != null) return ResponseBody.fromString('', 403);
+        }
+        grants[who] = tokens.contains('verified-token');
+      }
+      final entitled = grants[who] ?? (who == 'Bearer first' && premium);
       data = {
+        'installation_binding': who,
+        'inventory_revision': revisions[who] ?? 0,
         'access_policy': legacyFree
             ? 'legacy_free'
             : metered
@@ -162,15 +187,15 @@ class _Server implements HttpClientAdapter {
         'sales_available': sales,
         'verified_build': verifiedBuild,
         'account_ref': 'owner-ref',
-        'premium': who == 'Bearer first' && premium,
-        'product_id': premium ? 'premium' : null,
+        'premium': entitled,
+        'product_id': entitled ? 'premium' : null,
         'expires_at': expires,
         'package_name': 'com.example.cards',
         'singular_delivery': report,
       };
     } else if (options.path == '/portfolio/performance') {
       performanceReads++;
-      expect(options.headers['X-Local-Premium-State'], isNull);
+      expectSync(options.headers['X-Local-Premium-State'], isNull);
       data = {
         'range': options.queryParameters['range'],
         'range_start': '2026-11-01',
@@ -208,25 +233,6 @@ class _Server implements HttpClientAdapter {
                     ],
                   },
       };
-    } else if (options.path.endsWith('/verify')) {
-      verifications++;
-      expect(who, 'Bearer first');
-      expect(options.data['purchase_token'], 'verified-token');
-      expect(options.headers['Idempotency-Key'], isNotEmpty);
-      if (verifyDenial != null) {
-        return ResponseBody.fromString(
-          jsonEncode({
-            'success': false,
-            'error': {'code': verifyDenial},
-          }),
-          403,
-          headers: {
-            Headers.contentTypeHeader: [Headers.jsonContentType],
-          },
-        );
-      }
-      premium = true;
-      data = {'premium': true, 'state': 'ACTIVE'};
     } else if (options.path.endsWith('/attribution')) {
       if (options.data['handed_off_order'] != null) {
         acknowledgements++;
@@ -291,18 +297,28 @@ class _RevenueSink implements SubscriptionRevenueSink {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadKandoLayoutFonts);
   late ProviderContainer container;
   late _Billing billing;
   late _Server server;
   late _RevenueSink sink;
   late List<PurchaseDetails> owned;
+  var storeAvailable = true;
   setUp(() {
+    PackageInfo.setMockInitialValues(
+      appName: 'Fixture',
+      packageName: 'com.example.cards',
+      version: '1',
+      buildNumber: '235',
+      buildSignature: '',
+    );
     FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     billing = _Billing();
     server = _Server();
     sink = _RevenueSink();
     owned = [];
+    storeAvailable = true;
     final dio = Dio(BaseOptions(baseUrl: 'https://fixture.invalid/api/v1'))
       ..httpClientAdapter = server;
     container = ProviderContainer(
@@ -317,7 +333,17 @@ void main() {
         authStorageProvider.overrideWithValue(InMemoryAuthStorage()),
         playDioProvider.overrideWithValue(dio),
         playBillingProvider.overrideWithValue(billing),
-        playOwnedPurchasesProvider.overrideWithValue(() async => owned),
+        playBoundEvidenceProvider.overrideWithValue(
+          ({required deviceId, sessionId, requestContext}) async =>
+              AndroidIntegrityEvidence(
+                token: requestContext,
+                requestNonce: 'fixture-request-nonce',
+              ),
+        ),
+        playOwnedPurchasesProvider.overrideWithValue(() async {
+          if (!storeAvailable) throw Exception('Billing unavailable');
+          return owned;
+        }),
         playSingularRevenueProvider.overrideWithValue(
           SubscriptionRevenueReporter(
             storage: const PreferencesSubscriptionRevenueStorage(
@@ -405,10 +431,17 @@ void main() {
       );
       router.pop();
       await tester.pumpAndSettle();
+      owned = [purchase(PurchaseStatus.restored)];
       server.premium = true;
       final refresh = container.read(playPolicyProvider.notifier).refresh();
       await tester.pumpAndSettle();
       await refresh;
+      expect(
+        container.read(playPolicyProvider).current?.premium,
+        isTrue,
+        reason: '${container.read(playPolicyProvider).error}',
+      );
+      await tester.pumpAndSettle();
       expect(crown, findsNothing);
       expect(find.byKey(const Key('home-performance-empty')), findsOneWidget);
       expect(server.performanceReads, 1);
@@ -633,25 +666,56 @@ void main() {
       'Android paywall keeps legal links above the system navigation buttons: sheet=$sheet',
       (tester) async {
         await openRoute(tester, location);
-        tester.view.physicalSize = const Size(360, 640);
-        final baseline = <String, double>{};
-        for (final inset in [0.0, 24.0, 48.0]) {
-          tester.view.padding = FakeViewPadding(bottom: inset);
-          tester.view.viewPadding = FakeViewPadding(bottom: inset);
-          await tester.pumpAndSettle();
-          for (final label in ['Terms of Use', 'Privacy Policy']) {
-            final link = find.text(label);
-            expect(link.hitTestable(), findsOneWidget);
-            final bottom = tester.getRect(link).bottom;
-            baseline.putIfAbsent(label, () => bottom);
-            expect(bottom, closeTo(baseline[label]! - inset, 0.1));
-            expect(bottom, lessThanOrEqualTo(640 - inset - 16));
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        for (final (size, scale) in [
+          (const Size(360, 640), 1.0),
+          (const Size(320, 568), 1.5),
+        ]) {
+          tester.view.physicalSize = size;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          final baseline = <String, double>{};
+          for (final inset in [0.0, 24.0, 48.0]) {
+            tester.view.padding = FakeViewPadding(bottom: inset);
+            tester.view.viewPadding = FakeViewPadding(bottom: inset);
+            await tester.pumpAndSettle();
+            for (final label in ['Terms of Use', 'Privacy Policy']) {
+              final link = find.text(label);
+              expect(link.hitTestable(), findsOneWidget);
+              final bottom = tester.getRect(link).bottom;
+              baseline.putIfAbsent(label, () => bottom);
+              expect(bottom, closeTo(baseline[label]! - inset, 0.1));
+              expect(bottom, lessThanOrEqualTo(size.height - inset - 16));
+            }
           }
         }
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   }
+
+  testWidgets(
+    'Android Profile upgrade copy and action stay separate with large type',
+    (tester) async {
+      await openRoute(tester);
+      tester.view.physicalSize = const Size(320, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final title = find.text('Upgrade to Pro');
+      final body = find.text('Unlock the full potential of your collection.');
+      final action = find.text('Upgrade Now');
+      expect(
+        tester.getRect(title).bottom,
+        lessThanOrEqualTo(tester.getRect(body).top),
+      );
+      expect(
+        tester.getRect(body).bottom,
+        lessThanOrEqualTo(tester.getRect(action).top),
+      );
+      expect(action.hitTestable(), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'Android loads a full fallback on cold start, while an already premium account goes home',
@@ -708,6 +772,7 @@ void main() {
       expect(find.text('Monthly'), findsOneWidget);
       expect(billing.launched, isNull);
       await tester.pumpWidget(const SizedBox());
+      owned = [purchase(PurchaseStatus.restored)];
       server.premium = true;
       await tester.pumpWidget(
         UncontrolledProviderScope(
@@ -779,6 +844,7 @@ void main() {
         expect(billing.queried, isEmpty);
 
         server.policyUnavailable = false;
+        owned = premiumOnRecheck ? [purchase(PurchaseStatus.restored)] : [];
         server.premium = premiumOnRecheck;
         await tester.pump(const Duration(seconds: 15));
         await tester.pumpAndSettle();
@@ -799,6 +865,7 @@ void main() {
   test(
     'offline display honors subscription expiry, verified revocation and legacy status without granting a sales or quota policy',
     () async {
+      owned = [purchase(PurchaseStatus.restored)];
       server.premium = true;
       await controller();
       Future<PlayPolicy> coldStartOffline() {
@@ -832,6 +899,7 @@ void main() {
       );
       server.policyUnavailable = false;
       server.expires = null;
+      owned = [];
       server.premium = false;
       await container.refresh(playPolicyProvider.future);
       expect((await coldStartOffline()).showSubscriptionOffer, isTrue);
@@ -839,6 +907,82 @@ void main() {
       server.legacyFree = true;
       await container.refresh(playPolicyProvider.future);
       expect((await coldStartOffline()).showSubscriptionOffer, isFalse);
+    },
+  );
+
+  test(
+    'a successful empty Play query overrides the last paid inventory even during an API outage',
+    () async {
+      owned = [purchase(PurchaseStatus.restored)];
+      final play = await controller();
+      expect(container.read(playPolicyProvider).current?.premium, isTrue);
+      server.policyUnavailable = true;
+      await play.refresh();
+      expect(
+        container.read(playPolicyProvider).current?.entitlementState,
+        AppPremiumState.premium,
+      );
+      owned = [];
+      await play.refresh();
+      expect(container.read(playPolicyProvider).hasError, isTrue);
+      expect(container.read(playPolicyProvider).current, isNull);
+      server.policyUnavailable = false;
+      await play.refresh();
+      expect(
+        container.read(playPolicyProvider).current?.entitlementState,
+        AppPremiumState.free,
+      );
+    },
+  );
+
+  test(
+    'a verified subscriber can change app identity during an API outage only with the same Play purchases',
+    () async {
+      final auth = container.read(authControllerProvider.notifier) as _Auth;
+      auth.use('first', OwnerType.anonymous);
+      owned = [purchase(PurchaseStatus.restored)];
+      await controller();
+      server.policyUnavailable = true;
+      auth.use('second');
+      final offline = await container.read(playPolicyProvider.future);
+      expect(offline.entitlementState, AppPremiumState.premium);
+      expect(offline.metered, isNull);
+      owned = [];
+      await container.read(playPolicyProvider.notifier).refresh();
+      expect(container.read(playPolicyProvider).current, isNull);
+    },
+  );
+
+  test(
+    'legacy-free features survive an unavailable store without presenting a paid subscription',
+    () async {
+      server.legacyFree = true;
+      storeAvailable = false;
+      final play = await controller();
+      expect(
+        container.read(subscriptionAccessPolicyProvider).hasFreePremiumFeatures,
+        isTrue,
+      );
+      expect(
+        container.read(playPolicyProvider).current?.entitlementState,
+        AppPremiumState.unknown,
+      );
+      expect(await play.restore(), contains('Unable to sync'));
+    },
+  );
+
+  test(
+    'a failed billing query reports unknown and never submits an empty inventory',
+    () async {
+      owned = [purchase(PurchaseStatus.restored)];
+      final play = await controller();
+      expect(server.grants['Bearer first'], isTrue);
+      final revision = server.revisions['Bearer first'];
+      storeAvailable = false;
+      await play.refresh();
+      expect(container.read(playPolicyProvider).current, isNull);
+      expect(await play.restore(), contains('Unable to sync'));
+      expect(server.revisions['Bearer first'], revision);
     },
   );
 
@@ -1040,6 +1184,7 @@ void main() {
         expect(container.read(playPolicyProvider).current?.premium, isFalse);
 
         final confirmed = play.events.first;
+        owned = [purchase(PurchaseStatus.purchased)];
         billing.events.add([purchase(PurchaseStatus.purchased)]);
         expect(await confirmed, 'Premium is active');
         expect(container.read(playPolicyProvider).current?.premium, isTrue);
@@ -1050,19 +1195,18 @@ void main() {
     );
   }
   test(
-    'a purchase bound to another account grants no access on purchase or restore',
+    'an unverifiable Play purchase grants no access on purchase or restore',
     () async {
       final play = await controller();
-      server.verifyDenial = 'GOOGLE_PLAY_OWNER_CONFLICT';
+      server.verifyDenial = 'GOOGLE_PLAY_BUILD_UNVERIFIED';
       final result = play.events.first;
+      owned = [purchase(PurchaseStatus.purchased)];
       billing.events.add([purchase(PurchaseStatus.purchased)]);
       expect(await result, contains('syncing'));
       owned = [purchase(PurchaseStatus.restored)];
-      expect(
-        await play.restore(),
-        contains('cannot be restored to this account'),
-      );
-      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+      expect(await play.restore(), contains('could not verify'));
+      expect(container.read(playPolicyProvider).hasError, isTrue);
+      expect(container.read(playPolicyProvider).current, isNull);
       server.verifyDenial = null;
       expect(await play.restore(), 'Premium is active');
       expect(billing.launched, isNull);
@@ -1195,6 +1339,7 @@ void main() {
         }
         expect(billing.launched?.applicationUserName, 'owner-ref');
         expect(container.read(playPolicyProvider).current?.premium, isFalse);
+        owned = [purchase(PurchaseStatus.purchased)];
         billing.events.add([purchase(PurchaseStatus.purchased)]);
         await tester.pumpAndSettle();
         expect(container.read(playPolicyProvider).current?.premium, isTrue);
@@ -1218,6 +1363,7 @@ void main() {
   testWidgets(
     'Android Profile keeps Restore as the only subscription row for Premium users',
     (tester) async {
+      owned = [purchase(PurchaseStatus.restored)];
       server.premium = true;
       await openRoute(tester);
       final labels = tester
@@ -1234,7 +1380,7 @@ void main() {
       owned = [purchase(PurchaseStatus.restored)];
       await tester.tap(find.text('Restore'));
       await tester.pumpAndSettle();
-      expect(server.verifications, 1);
+      expect(server.verifications, 2);
       expect(find.text('Premium restored'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
     },
@@ -1246,18 +1392,42 @@ void main() {
     (tester) async {
       await openRoute(tester, '/subscription');
       owned = [purchase(PurchaseStatus.restored)];
-      server.verifyDenial = 'GOOGLE_PLAY_OWNER_CONFLICT';
+      server.verifyDenial = 'GOOGLE_PLAY_BUILD_UNVERIFIED';
       await tester.tap(find.text('Restore'));
       await tester.pumpAndSettle();
       expect(find.text('Restore failed'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
-      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+      expect(container.read(playPolicyProvider).hasError, isTrue);
+      expect(container.read(playPolicyProvider).current, isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   test(
-    'pending payments stay free and an Android restore grants only the verified owner',
+    'a guest purchase follows the billing account through email login, logout and a Play account switch',
+    () async {
+      final auth = container.read(authControllerProvider.notifier) as _Auth;
+      auth.use('first', OwnerType.anonymous);
+      owned = [purchase(PurchaseStatus.restored)];
+      server.premium = true;
+      final play = await controller();
+      expect(container.read(playPolicyProvider).current?.premium, isTrue);
+      server.secondOwner.complete();
+      auth.use('second');
+      expect((await container.read(playPolicyProvider.future)).premium, isTrue);
+      auth.use('first', OwnerType.anonymous);
+      expect((await container.read(playPolicyProvider.future)).premium, isTrue);
+      owned = [];
+      await play.refresh();
+      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+      owned = [purchase(PurchaseStatus.restored)];
+      await play.refresh();
+      expect(container.read(playPolicyProvider).current?.premium, isTrue);
+    },
+  );
+
+  test(
+    'pending payments stay free and an empty Play account cannot inherit a restored purchase',
     () async {
       final play = await controller();
       final pending = play.events.first;

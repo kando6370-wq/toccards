@@ -50,9 +50,7 @@ class _SubscriptionEntitlementLifecycleObserverState
           await ref.read(authControllerProvider.notifier).retryStartup();
           if (!mounted) return;
         }
-        final play = ref.read(playPolicyProvider.notifier);
-        await play.refresh();
-        if (mounted && ref.read(playPolicyProvider).current?.package != null) await play.restore(silent: true);
+        await ref.read(playPolicyProvider.notifier).refresh(verify: true);
         return;
       }
       await ref

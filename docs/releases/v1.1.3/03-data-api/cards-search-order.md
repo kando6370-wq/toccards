@@ -1,6 +1,6 @@
 # Cards 与 Sets 排序及索引
 
-更新日期：2026-11-04（Asia/Shanghai）。Cards 仅返回 `has_image = 2` 的目录记录，并增加同创建时间内的纯数字 ID 数值排序；Sets 系列列表按纯数字 `set_id` 数值倒序且不增加图片条件。API 及 PostgreSQL `0016/0017` 已随 `main@94417983` 发布生产，见[生产发布记录](../05-delivery/VERIFICATION.md#prod-business-release-20261104)；Flutter 客户端发布另行记录。
+更新日期：2026-11-04（Asia/Shanghai）。Cards 与 Sets 数值排序已随 `dev@867c6fd8` 发布 kd201 并独立验收，见[数值排序发布记录](../05-delivery/VERIFICATION.md#dev-numeric-search-deployment-20261029)；Cards 固定过滤 `has_image = 2` 已随 `dev@9365f16d` 发布并完成数据库逐项对照，见[图片过滤发布记录](../05-delivery/VERIFICATION.md#dev-japanese-ocr-cards-filter-release-20261029)。Sets 不增加图片条件。`0016` 已随 `dev@b9702b81` 执行，`0017` 已在事务外并发预建并随 `dev@8a8b5c17` 登记，2026-10-30 最终 Linux dev 运行提交为日志热修复后的 `c5908c32`，见[性能发布记录](../05-delivery/VERIFICATION.md#dev-performance-release-20261030)。2026-11-02 新增的 Sets 客户端渐进加载当时尚未发布；本轮保持既有索引迁移原样。API 及 PostgreSQL `0016/0017` 后续已随 `main@94417983` 发布生产，见[生产发布记录](../05-delivery/VERIFICATION.md#prod-business-release-20261104)；Flutter 客户端发布另行记录。
 
 ## 查询与缓存
 
@@ -60,7 +60,7 @@ Sets 查询仍只读取 `sets` 表，不关联 `cards_all`，也不增加 `has_i
 
 2026-10-29 对 kd201 dev 进行只读候选 SQL 检查：2,405,301 条目录记录中纯数字 ID 为 268,639 条，最长 8 位；非纯数字 ID 最长 9 字符。Pokemon 最大同时间组有 29,684 张卡，空关键词首屏使用 Game 索引＋Incremental Sort，单次执行 81.133 ms；Set `23881` 使用 Game Bitmap Scan＋Sort，单次执行 26.783 ms。本次保留现有索引完成业务规则，后续若需消除额外排序，可依据目标环境负载另行增加匹配的表达式索引；不把上述 dev 单次样本当作正式性能指标或 prod 已验证结果。
 
-仓库审计未发现活跃查询继续按 `cards_all.updated_at` 排序或筛选：卡牌详情、Scan 候选和 Portfolio 目录补全按 `product_id` 查询，Trending 通过 `product_id` 关联并按榜单 rank 排序。Admin 的 `ORDER BY updated_at` 属于 `card_override` 表，不属于旧索引删除范围。该结论不覆盖仓库外采集程序或临时 SQL 的全部历史；目标环境的索引使用与查询计划仍须按部署时独立核验。
+仓库审计未发现活跃查询继续按 `cards_all.updated_at` 排序或筛选：卡牌详情、Scan 候选和 Portfolio 目录补全按 `product_id` 查询，Trending 通过 `product_id` 关联并按榜单 rank 排序。Admin 的 `ORDER BY updated_at` 属于 `card_override` 表，不属于旧索引删除范围。2026-10-28 dev 发布前已检查索引使用统计和当时的活跃查询，但未安装 `pg_stat_statements`，未取得全部外部采集程序或临时 SQL 历史；prod 及后续目标环境的索引使用与查询计划仍须独立核查。
 
 按用户确认，仅删除上述三组旧排序索引，保留 `updated_at` 字段、其他列、业务数据、主键、其他索引及 trigram 索引。迁移使用 `IF NOT EXISTS`／`IF EXISTS` 支持重复执行；不修改已执行的 `0000`，也不修改退役 D1 schema、迁移或工具。
 
@@ -74,7 +74,7 @@ Sets 查询仍只读取 `sets` 表，不关联 `cards_all`，也不增加 `has_i
 
 新增索引增加数据库存储及目录写入维护成本。目标大表不能把普通事务内建索引视为已验证的低风险发布：须先检查空间、写入负载、纯数字 ID 长度与 B-tree 项大小，在事务外用相同名称及定义 `CREATE INDEX CONCURRENTLY` 逐个预建，回读完整定义与 `indisvalid/indisready`，再让幂等迁移登记 ledger。仅同名索引存在不证明定义正确。迁移自身保留事务兼容的普通 `CREATE INDEX IF NOT EXISTS`，未预建时自动发布会实际建索引并影响目录写入，必须在发布前识别该状态。
 
-本地 PGlite 用实际适配器 SQL 和同创建时间数据验证迁移前后计划及结果；合成数据消除 Sort 不等于实际 P95 改善。2026-11-04 生产已按并发预建、核验、切流、并发删除旧索引及登记 ledger 的顺序完成 `0016/0017`，空间、锁、定义和三类计划的实际证据见[生产发布记录](../05-delivery/VERIFICATION.md#prod-business-release-20261104)。
+本地 PGlite 用实际适配器 SQL 和同创建时间数据验证迁移前后计划及结果；合成数据消除 Sort 不等于 dev/prod 的实际 P95 改善。2026-10-30 dev 在备份后并发预建三个索引，耗时 9／11／11 秒，完整定义及 valid／ready 回读通过；全目录、Game、Game＋Set 的真实单次计划均命中新索引且无 Sort，随后 migration 登记 ledger 18／`0017`。dev 单次计划不代表真实流量 P95。2026-11-04 生产已按并发预建、核验、切流、并发删除旧索引及登记 ledger 的顺序完成 `0016/0017`，空间、锁、定义和三类计划的实际证据见[生产发布记录](../05-delivery/VERIFICATION.md#prod-business-release-20261104)；生产单次计划同样不代表真实流量 P50/P95 或端到端收益。
 
 Linux 发布包、预检和迁移脚本会自动发现新增的 PostgreSQL SQL 文件，无需更改迁移清单。`migrate.sh` 在事务内执行迁移，新索引建立失败会回滚；`0016` 的旧索引删除安排在新索引创建之后，`0017` 不删除索引。普通建索引会影响目录写入，删除索引还可能等待表锁；执行前必须按目标环境确认备份、空间、写入负载、锁等待和发布窗口。dev/prod 使用独立数据库，须分别核验和授权执行。
 

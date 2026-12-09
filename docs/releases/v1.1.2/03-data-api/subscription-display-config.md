@@ -16,13 +16,15 @@
 
 上述新配置均可缺省，不阻止已有 Linux API 启动或旧购买接口工作。Cloudflare 通过同名变量／Secrets 注入；Linux 通过现有 `.env` 注入，示例不包含真实 ID 或密钥。没有凭据时新目录及需要重新校验目录的写入返回 503；已有配置读取、结果核对和关闭配置不访问 Apple。
 
-dev 已[落地并加载目录配置](../05-delivery/VERIFICATION.md#subscription-config-dev-catalog-env)。2026-10-15 17:59 回读当前 release 为 dev@e53f75c，PostgreSQL ledger 包含 0014；原三个 cardx 商品与 weekly.trial／yearly.pro 共五项已完成本轮 dev 服务端准入。Page／Modal 仍无生效配置，真实 StoreKit 购买／恢复及平台收入接收未验，详见[商品接入结果](../05-delivery/VERIFICATION.md#dev-subscription-product-onboarding)。
+2026-10-15 dev 已[落地并加载目录配置](../05-delivery/VERIFICATION.md#subscription-config-dev-catalog-env)：测试 App 6790245922、组 22251901、新团队 Key 和 Lifetime 范围 cardx.lifetime 的实际目录读取通过。同日先随 [dev@f8afca9](../05-delivery/VERIFICATION.md#subscription-config-dev-release) 完成 0014 及 API／Admin 发布；17:59 回读时 release 为 dev@e53f75c，PostgreSQL ledger 包含 0014，原三个 cardx 商品与 weekly.trial／yearly.pro 共五项已完成 dev 服务端准入。Page／Modal 在该检查点仍无生效配置，真实 StoreKit 购买／恢复及平台收入接收未验，详见[后续商品接入结果](../05-delivery/VERIFICATION.md#dev-subscription-product-onboarding)。
 
 有效商品须通过旧环境名单（`APPLE_IAP_PRODUCT_IDS` 与 `SUBSCRIPTION_DISPLAY_PRODUCT_IDS`）或下述动态审批，且 `billing_product` 为 active、类型匹配、权益为 `performance_pro`。目录接口返回每项 `admission.admitted/reasons`；未准入商品允许保存在不生效配置，启用和保存已生效配置时拒绝。保留但未启用的试用目标仍校验关系结构；它不参与本次生效购买的准入集合。
 
 **展示编辑不注册或删除权益商品。** 独立的超级管理员审批操作可以注册商品；移除卡片与关闭配置不删除准入、映射、购买链或 session grant。
 
-## 动态商品准入（2026-10-16 本地增量）
+## 动态商品准入（2026-10-16 源码与 dev 发布）
+
+API／Admin 已由既有 watcher 发布干净的 `dev@06f420a`；独立回读确认新注册表接口、鉴权边界及实际运行产物。动态审批记录仍为空，`cardx.month` 没有被自动批准，Page／Modal 均不生效；新客户端签名包和真实购买仍待验。部署证据见 [dev 发布验收](../05-delivery/VERIFICATION.md#subscription-dynamic-dev-release)，prod 未发布。
 
 管理员在目录选择商品后，超级管理员通过 `POST /api/v1/admin/subscription-products/admit` 审批。请求包括 UUID v4 request_id、product_id、product_type、expected_scope、singular_event_name，以及 acknowledge_legacy_restore_limit=true。系统重新读取真实 Apple 目录，验证当前 App／订阅组／类型，确认目标 scope 与运行环境完全一致；普通 operator 返回 403、环境不符返回 409。收入事件名由审批人按当前 dev/prod 确认，不自动猜测 test 后缀。
 
@@ -44,11 +46,11 @@ dev 已[落地并加载目录配置](../05-delivery/VERIFICATION.md#subscription
 
 购买白名单保留 cardx.week、cardx.year、cardx.lifetime，并追加 weekly.trial、yearly.pro；本次展示准入对应这五个已注册 dev 商品。实际配置仍最多三张展示卡片，关联目标另计购买准入。更新前备份私有环境与目标商品表数据，按原 watcher／deploy 锁串行操作；环境更新仅涉及 APPLE_IAP_PRODUCT_IDS 和 SUBSCRIPTION_DISPLAY_PRODUCT_IDS，API 重载沿用原镜像及业务产物。
 
-环境变更的实际结果以[商品接入验证](../05-delivery/VERIFICATION.md#dev-subscription-product-onboarding)为准，原凭据、Apple 商品设置、原有交易／权益及生产配置保持原边界；商品准入不等于 StoreKit 可售、购买／恢复或收入验收，当前 App 也不通过账号资格查询补充展示判断。该历史接入点的新 SKU 升降级识别仍受旧 PLAN_CHANGE_PRODUCT_IDS 限制；2026-10-16 本地增量允许经动态审批登记的订阅参与该分支，尚未发布，不能据此改写历史运行状态。
+环境变更的实际结果以[商品接入验证](../05-delivery/VERIFICATION.md#dev-subscription-product-onboarding)为准，原凭据、Apple 商品设置、原有交易／权益及生产配置保持原边界；商品准入不等于 StoreKit 可售、购买／恢复或收入验收，当前 App 也不通过账号资格查询补充展示判断。该历史接入点的新 SKU 升降级识别仍受旧 PLAN_CHANGE_PRODUCT_IDS 限制；2026-10-16 增量允许经动态审批登记的订阅参与该分支，并已随 dev@06f420a 发布；该源码／部署结果不改写历史检查点，也不代表真实订阅切换已验收。
 
 <a id="trial-conversion-order-status"></a>
 
-## 试用 SKU 首扣订单分类（2026-10-21 本地增量）
+## 试用 SKU 首扣订单分类（2026-10-21 源码与 dev 发布）
 
 动态商品准入中的 `is_trial_product=true` 同时作为订单事实的试用 SKU 证明。Apple Notifications V2 确认的交易满足以下全部条件时，订单 `business_status` 为 `trial_conversion`，Admin 显示“试用转付费”：
 
@@ -58,7 +60,7 @@ dev 已[落地并加载目录配置](../05-delivery/VERIFICATION.md#subscription
 
 该规则用于补足“免费试用开始交易未进入订单真值，但试用 SKU 首扣已收到”的场景。原有更强证据仍保留：同链存在更早通知确认的 `trial` 交易时，首笔正金额续费继续归为 `trial_conversion`。第二笔及后续正金额续费仍为 `renewal`；零金额、金额缺失、非试用 SKU、直接首次购买、升级、宽限期恢复和账单重试恢复保持原分类，不把仅有 Product ID 的任意交易猜成试用转付费。
 
-PostgreSQL `0015_trial_conversion_status.sql` 按同一条件回填已经保存为 `renewal` 的历史订单，并同步修正已退款订单的 `business_status_before_refund`，以便退款撤销后恢复正确类型。迁移不新增或删除列、索引、表；旧代码已认识 `trial_conversion`，代码回退不会因枚举未知而失败，但回填结果不会自动改回 `renewal`。本地源码与迁移文件不代表 dev/prod 已执行 migration 或发布，实际状态见[验证记录](../05-delivery/VERIFICATION.md#trial-conversion-order-status)。
+PostgreSQL `0015_trial_conversion_status.sql` 按同一条件回填已经保存为 `renewal` 的历史订单，并同步修正已退款订单的 `business_status_before_refund`，以便退款撤销后恢复正确类型。迁移不新增或删除列、索引、表；旧代码已认识 `trial_conversion`，代码回退不会因枚举未知而失败，但回填结果不会自动改回 `renewal`。2026-10-21 已按用户授权在 Linux dev 发布干净的 `dev@51323e7` 并应用 0015，实际 `UPDATE 0`、ledger 16 项；prod 本轮未迁移或发布。真实 Apple 通知及后台登录业务仍待验，本地验证与实际发布分别见[本地记录](../05-delivery/VERIFICATION.md#trial-conversion-order-status)和[dev 验收](../05-delivery/VERIFICATION.md#trial-conversion-dev-release-51323e7)。
 
 ## Apple 目录读取
 
@@ -118,6 +120,7 @@ PostgreSQL `0015_trial_conversion_status.sql` 按同一条件回填已经保存�
 - `product_type` 为 subscription／non_consumable；`price_mode` 保持 actual／weekly；说明方式为 custom／auto。展示 SKU 可选 `hide_price: true`，仅表示新版 App 不渲染该商品卡片的价格区域，省略或 false 保持原行为。订阅 SKU 可选 `weekly_only: true`，仅在 `price_mode=weekly` 时有效；省略或 false 沿用实际周期价格加周均参考价。一次性商品仍要求 `price_mode=actual`，不可只展示周均价。`trial` 可省略或 null；存在时除 `product_id` 和相同营销字段外，可选独立的 `price_mode`（actual／weekly）、`weekly_only`（boolean）与 `hide_price`（boolean）。试用字段省略时分别继承源 SKU 的对应设置，显式 `weekly_only: false` 可在源卡只展示周均价时恢复实际周期价格加周均参考价，显式 `hide_price: false` 可在源卡隐藏价格时继续显示试用价格；空目标可保留替换文案。
 - 2026-10-19 用户要求的“不展示”和试用独立价格方式覆盖原 PRD 1.14 的“主价始终展示／试用继承模式”展示规则，仅作用于商品卡片价格及辅助周均价，不改变购买区的说明方式、StoreKit 价格、购买目标、权益或收入。新状态用可选字段表达，未扩充旧 `price_mode` 枚举：旧版 App 可忽略新增字段并继续读取配置，但不会执行隐藏或试用独立模式；新旧客户端的可见效果须分别验收。
 - 2026-10-21 新增“只展示周均价”同样保持 V1 `price_mode=weekly`，通过可选 `weekly_only=true` 区分；`hide_price=true` 仍优先隐藏卡片价格。现有“实际周期价格 + 周均参考价”在新版 iOS 商品卡片右侧主价下方显示本地化周均金额加固定 `per week`，不加 `Approx.`；“只展示周均价”在同一位置以周均金额作主价、下方显示 `per week`。后台配置的 `price_note` 仅用于未选择周均价的正常价格说明。月价×12÷52、季度价×4÷52、年价÷52 和本地兜底月价÷4 等派生价格均以 Decimal 在最终一步四舍五入到两位小数，并使用 StoreKit 币种格式；实际扣费价仍来自 StoreKit，不按周均价购买。旧版 App 忽略 `weekly_only`，继续把 `price_mode=weekly` 按原模式显示，故新选项的视觉效果仅在新版 App 生效。配置 JSONB 沿用既有表，无新增 migration。
+- 2026-10-22，上述 `weekly_only` API 校验和 Admin 选项已随干净的 `dev@b0b6496` 发布 Linux dev；Page／Modal revision 12／4 和 7 个注册商品的公开响应哈希均保留，未保存或启用新配置，真实管理操作及 App 展示仍待验，见[dev 发布验收](../05-delivery/VERIFICATION.md#linux-dev-redeploy-b0b6496)。
 - 2026-10-19 按钮上方说明新增规则：当前实际 SKU 的 `billing_note_mode=custom` 时，仅显示其 `billing_note`（允许为空，`{price}` 用真实周期金额展开）；`auto` 时仅显示按商品自身试用事实生成的摘要。基础与关联试用目标分别取自己的方式和文本；当前 App 不再使用账号级 `unknown`／`ineligible` 状态屏蔽试用承诺，商品事实加载完成后直接同步展示对应试用文案；商品事实没有免费试用时显示标准价格摘要。本次展示规则覆盖 PRD 1.14 的“固定真实交易摘要始终展示”要求，不修改 V1 字段、服务端保存结构或 StoreKit 交易事实；已发布旧 App 仍按旧客户端实现展示。
 - 可选文案缺失补空，CTA 拒绝花括号，长度用 JavaScript UTF-16 单元。基础名称、唯一默认、1–3 张展示卡片始终校验。切换启用时要求开关文案、至少一组完整关系及试用名称；关闭时保留隐藏试用文本，不验证其必填／长度／CTA，但引用结构与去重继续验证。
 - 2026-10-15 用户补充规则：每组配置的页面展示 SKU 为 1–3 个，Page／Modal、未生效／已生效配置均适用。数量仅计算 `skus` 数组；关联试用目标不额外占名额，独立展示的试用商品和一次性商品各占一个。新增、保存与启用超限配置返回 `422 VALIDATION_ERROR`，字段路径为 `skus`，不改变原内容、版本或生效指针；保留失败幂等结果。存量超限数据不自动删减，Admin 仍可完整读取并修正；公开读取超限生效配置返回 `503 SUBSCRIPTION_CONFIG_UNAVAILABLE`，由 App 按既有规则兜底，不截取前三个商品。无需新增迁移或 V2。

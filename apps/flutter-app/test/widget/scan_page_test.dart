@@ -38,6 +38,7 @@ import 'package:kando_app/shared/scan/scan_api_client.dart';
 import 'package:kando_app/shared/ui/kando_style.dart';
 import 'package:kando_app/shared/ui/toast.dart';
 
+import '../support/expect_single_line_label.dart';
 import '../support/legacy_free_play_controller.dart';
 import '../support/load_inter_fonts.dart';
 import '../support/mock_home_repository.dart';
@@ -2191,8 +2192,14 @@ void main() {
   testWidgets(
     'Multiple matched cards keep bulk actions because the batch applies to more than one card',
     (tester) async {
+      final android = defaultTargetPlatform == TargetPlatform.android;
+      final size = android ? const Size(320, 700) : const Size(375, 844);
+      final scale = android ? 2.0 : 1.0;
+      final inset = android ? 48.0 : 0.0;
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(375, 844);
+      tester.view.physicalSize = size;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       addTearDown(tester.view.reset);
       final source = _TestScanResultSource(
         photoResult: Future.value(
@@ -2214,7 +2221,14 @@ void main() {
           ),
         ],
       );
-      await _pumpScanTestApp(tester, scanResultSource: source);
+      tester.view.padding = FakeViewPadding(top: 24, bottom: inset);
+      tester.view.viewPadding = FakeViewPadding(top: 24, bottom: inset);
+      await _pumpScanTestApp(
+        tester,
+        scanResultSource: source,
+        platform: defaultTargetPlatform,
+        textScale: scale,
+      );
 
       await tester.tap(find.byTooltip('Take Photo'));
       await _completeFigmaScan(tester);
@@ -2225,22 +2239,51 @@ void main() {
 
       expect(find.text('ADD ALL CARDS'), findsOneWidget);
       expect(find.text('DELETE ALL CARDS'), findsOneWidget);
-      final deleteAllLabel = tester.renderObject<RenderParagraph>(
-        find.text('DELETE ALL CARDS'),
+      final add = tester.getRect(find.byKey(const Key('scan-review-add-all')));
+      final delete = tester.getRect(
+        find.ancestor(
+          of: find.text('DELETE ALL CARDS'),
+          matching: find.byType(OutlinedButton),
+        ),
       );
-      final deleteAllLineTops = deleteAllLabel
-          .getBoxesForSelection(
-            const TextSelection(baseOffset: 0, extentOffset: 16),
-          )
-          .map((box) => box.top)
-          .toSet();
-      expect(
-        deleteAllLineTops,
-        hasLength(1),
-        reason:
-            'The bulk delete label must remain on one line on narrow screens.',
-      );
+      if (android) {
+        expectSingleLineLabel(tester, 'Add this card');
+        expect(add.bottom, lessThanOrEqualTo(delete.top));
+        final notes = find.byKey(const Key('scan-review-notes-1'));
+        await tester.drag(
+          find.byKey(const Key('scan-review-list')),
+          const Offset(0, -2400),
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(notes);
+        await tester.pumpAndSettle();
+        expect(notes.hitTestable(), findsOneWidget);
+        expect(
+          tester.getBottomRight(notes).dy,
+          lessThanOrEqualTo(
+            tester.getTopLeft(find.text('TOTAL VALUE').last).dy,
+          ),
+        );
+      } else {
+        expect(add.top, delete.top);
+        expect(add.width, closeTo(delete.width, 0.01));
+      }
+      for (final label in [if (android) 'ADD ALL CARDS', 'DELETE ALL CARDS']) {
+        final finder = find.text(label);
+        final paragraph = tester.renderObject<RenderParagraph>(finder);
+        expect(paragraph.textScaler.scale(14), 14 * scale);
+        expectSingleLineLabel(tester, label);
+        expect(finder.hitTestable(), findsOneWidget);
+        expect(
+          tester.getBottomRight(finder).dy,
+          lessThanOrEqualTo(size.height - inset),
+        );
+      }
     },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
   );
 
   testWidgets(

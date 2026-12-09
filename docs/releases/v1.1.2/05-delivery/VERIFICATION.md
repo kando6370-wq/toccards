@@ -429,6 +429,46 @@ billing_product 另外保留 3 条 prod_* 历史映射，但不在当前 dev 环
 
 失败回退预案为恢复同权限原文件备份并以原镜像重新加载 API；本轮执行成功，未触发回退，不宣称完成回退演练。没有 Git commit／push 或业务源码变更；本地仅补充实际操作记录及入口，验证文档链接／锚点和 git diff --check，没有重复运行无代码变化的全量测试。
 
+<a id="subscription-config-dev-release"></a>
+
+## 2026-10-15：订阅模块整合 dev、0014 迁移与 512 维向量配套发布
+
+### 发布来源与验证
+
+- 用户明确授权整合并推送 dev、协调 watcher、备份与迁移 0014、发布 API／Admin 和切换 512 维向量；新配置保持不生效，prod 不操作。本地 dev 从 8a00619 合入 codex/dev-1.0.6@ca0180d，无冲突，合并树与 ca0180d 完全一致；保留 dev 的扫描原图预览修复。干净合并提交 f8afca9f401e785a586194637f02cab23016f35c 已推送 github/dev 并回读一致。
+- 本地发布检查：Workers 9 文件／101 项、Admin 59 项、Linux 预检与 Web 服务合同 10 项、Linux bundle 3 项均退出 0，无跳过。Workers 范围包括 subscription-config、Linux config／vector adapter、Admin billing summary、app-config／version-control 和 App contract；pnpm lint、pnpm type-check 通过，7 个类型任务成功、6 个命中缓存。合并树未改变 Flutter 代码，没有重跑之前的完整 Dart 回归。
+- 同一 f8afca9 的远端 [App compatibility run 38696980247](https://github.com/kando6370-wq/toccards/actions/runs/38696980247) 与 [iOS build run 38696980522](https://github.com/kando6370-wq/toccards/actions/runs/38696980522) 经 GitHub API 回读为 completed／success、head SHA 一致；本机没有 gh，使用官方 REST 只读取得结果。此为工作流结果，不等于签名包、真机或完整兼容矩阵通过。
+- 本地 deploy:dry-run:dev 生成 linux-release-Nfqv5A.tar.gz，2,128,446 字节、SHA-256 411a4da12e8fd31a9cac385ddddf57f9a335edce411a498a6014d111c82c81b7；manifest 为 branch=dev、sha=f8afca9、working_tree_dirty=false。上传后 archive 哈希一致，包不包含 .env、.dev.vars 或 .p8 私钥。
+
+### 备份、发布与配置切换
+
+- 先持有既有 watcher/watch.lock，确保 push、环境准备和发布期间不会并发自动发布；标准 deploy-release.sh 自行持有 shared/deploy.lock。远端预检确认独立 toccards_test／PostgreSQL 18、向量健康 512／cosine／Top 5，唯一 pending migration 为 0014_subscription_display_config.sql。
+- 为避免发布失败时旧 pHash API 被错误地址破坏，先在 shared 下生成权限 600 的私有候选环境文件，仅改变 VECTOR_RECOGNITION_BASE_URL 为 https://recognize-vec.tcgcard.fun；正式 shared/.env 在新应用验收前保持原字节。使用既有 TOCCARDS_ENV_FILE 参数把候选交给标准发布脚本，未修改脚本或放宽门禁。
+- 迁移前独立验证备份：toccards-test-20261015T071446Z-verified-before-manual-dev-f8afca9f401e-20261015T071443Z.dump，1,135,406,947 字节，pg_restore --list 成功读取 324 项。此备份先于标准脚本的数据库／容器变更完成，确保存在已验证的恢复材料。
+- 标准脚本另生成发布前备份：toccards-test-20261015-152057-before-manual-dev-f8afca9f401e-20261015T071443Z.dump，1,135,407,026 字节；发布后 pg_restore --list 同样成功读取 324 项。两份备份均保留于 /home/user/apps/toccards-test/backups/，没有执行恢复演练。
+- 标准脚本发布 release manual-dev-f8afca9f401e-20261015T071443Z，退出 0；迁移容器退出 0，ledger 从 14 项到 15 项，新增唯一为 0014。原 PostgreSQL 18 数据卷 toccards-linux-test_postgres-data 保留，旧 billing_product 的 6 条映射前后相同，没有注册新权益商品。
+- 新应用验证后，把候选内容原子保存到 shared/.env，并将新 release 的 .env 链接指回该共享文件。环境哈希从 062e06594191a9125081a9f595a23f9fa13c4798280f86a9b582c4f920847b6e 变为 19496cce4b00b2bbfabb7af8330b7075ba86c23a86d83ac3c8d4b2ccb3d0048f，完整解析比较仅向量服务地址不同；目录／验单 Key、数据库、JWT、代理、插件等原值全部保留，权限仍为 600。
+- 原私有环境备份为 shared/.env.before-manual-dev-f8afca9f401e-20261015T071443Z；临时候选文件在确认共享配置和链接正确后移除。若要回退到旧 pHash release，必须先恢复对应原环境并重新加载旧应用，不能只回退代码而留下向量地址；新增三表及历史权益不自动逆向迁移或删除。本轮未触发回退。
+- 经独立确认发布 SHA、产物、数据库与空生效状态后，备份 watcher 原状态到 shared/watcher-state.before-manual-dev-f8afca9f401e-20261015T071443Z.json，将 last-seen／last-deployed 对齐已验收手工发布的 f8afca9，并清除旧 8a00619 失败标记。此为人工协调后让 watcher 接手，不伪称 watcher 自己构建了本次 release；cron、跟踪分支和脚本未修改。发布锁随后释放。
+
+### 15:38 独立验收
+
+- current、manifest、current-release 指向该干净 f8afca9 release；API／DB healthy、Web running、migrate exited/0。运行 API SHA-256 为 9c1018d6d9b07647163b446a094f75a65d7dd282c8087ed330d1a48566b06902，与批准构建一致。运行容器与 HTTP 实际返回的全部 11 个 Admin HTML／JS／CSS 文件分别逐字节匹配批准构建。
+- SQL 通过只读会话确认 PostgreSQL 18.6、ledger 15 项／最新 0014；subscription_display_config、subscription_display_active 中的非空生效指针、subscription_display_mutation 计数均为 0。没有创建草稿或启用 Page／Modal 配置，SUBSCRIPTION_DISPLAY_PRODUCT_IDS 仍未设置，APPLE_IAP_PRODUCT_IDS 仍为原三个 cardx 商品。
+- HTTP：health、Admin 首页为 200；未认证 auth/me 与 Admin 商品目录为 401；Page／Modal 的 ios 读取和 google 读取均为 200、success=true、data=null，响应 no-store；非法页面类型为 422。新路由已从先前的 404 变为正确空生效响应。
+- 从新 API 容器的实际环境读取向量 health，返回 200、512／cosine／Top 5。临时运行当前目录函数、仅使用持久环境配置进行 Apple GET，9 次均为 200，正确读取 beta App 6790245922／组 22251901 下的 5 个订阅与显式 Lifetime 商品。
+- 当时 watcher last-seen／last-deployed 均为 f8afca9，失败标记不存在。后续只含文档的提交可能仅推进 last-seen，部署源码仍以本条 manifest SHA 为准。
+- 未验范围：没有真实 Admin 登录态的新增／编辑／启用操作，没有真机扫描、StoreKit 价格／资格、购买／Restore／收入或旧包新增商品恢复；没有发布 Flutter 签名包、营销站或 prod。目录读取和健康响应不代表这些业务验收完成。本轮仅履行新模块 dev 部署且保持不生效的范围。
+
+## 2026-10-15：iOS 测试环境内部安装包 1.0.5 (166)
+
+- 构建输入：从构建前干净且与远端一致的 `dev@7dc6a1bd2557f505f1efd01c53a0c536165d90f9` 构建。源码版本为 `1.0.5+163`，但测试包保存目录已有 164、165，因此显式执行 `./tool/release_ios.sh --env test --pgy --build-number 166`，避免默认构建号碰撞。脚本在全部制品门禁通过后将 `apps/flutter-app/pubspec.yaml` 同步为 `1.0.5+166`。
+- 环境与依赖：`config/test.json` 校验通过，dev health `http://192.168.50.201:8080/api/v1/health` 返回 `status=ok`。`flutter pub get` 没有改变锁定依赖；根 `pubspec.lock` 与 iOS `Podfile.lock` 构建前后 SHA-256 分别保持为 `0d85580159d1c598b6a61e32f9ad77c6a5013eaeb586ac29d9836d8b7e379021` 和 `d0879ca1f7222cbc2de5bd0d33a414c834eaec2235f469322ffd171ab0f75793`。当前清理构建没有 Google ML Kit Pods 或对应模拟器架构提示；`sign_in_with_apple` 尚未支持 Swift Package Manager 的工具链提示不阻断本次 CocoaPods 真机 IPA。
+- 本地验证：Flutter 3.44.5／Dart 3.12.2。`flutter analyze` 与发布脚本内第二次分析均通过；共享 `subscription-core` 使用 `flutter test` 运行 11 项全部通过。App 的发布配置、环境、订阅展示／恢复／启动与 Profile 相关 8 个测试文件共 216 项，其中 212 项通过；4 项 Golden 像素对比失败，分别为 Profile 升级横幅 3.48%、订阅成功 300ms 帧 0.04%、订阅配置底部页 2.36%、订阅成功页 1.54%，本轮没有擅自更新 Golden。最初误用 `dart test` 运行依赖 `flutter_test` 的共享包时因缺少 `dart:ui` 无法加载，已改用正确的 `flutter test` 并通过，不把前一次无效调用记为业务测试通过。
+- 构建结果：依赖解析、清理、Xcode Archive、IPA 导出、签名校验与保存流程均退出 0。对保存产物的独立只读审计确认 `com.kando.kandoApp.beta / 1.0.5 (166)`、最低 iOS 16、Apple Development 签名、`get-task-allow=true`、App Attest `development`，包含测试 Firebase `card-ai---test` 与 dev API `http://192.168.50.201:8080/api/v1`；描述文件包含 6 台设备。IPA 的 42 个唯一 Mach-O UUID 均有匹配 dSYM，缺失和额外 UUID 均为 0；压缩包内两个完全重复的 dSYM 条目不影响 42/42 覆盖或符号化。
+- 保存与保留：IPA 为 39,936,383 字节，SHA-256 `468605552ee72703ee09c9803a9575547f9c75be263ae6f1494ba407b3962d7c`；`dSYMs.zip` 为 61,179,019 字节，SHA-256 `d24d0c9ff709de866a5f6fee4be87ff8ce2ec409b0cf6ddb6a7eb61a10a1afec`。两份 ZIP 完整性检查通过，保存于 `~/Downloads/CardAI-Packages/com.kando.kandoApp.beta/CardAI-Test-1.0.5-166/`。新版本完整保存后，旧 162 版移入废纸篓；当前保留 164、165、166，正式包及 Xcode Archives 不受影响。
+- 边界：本次没有安装设备、上传蒲公英／TestFlight／App Store Connect、提交或推送 Git，也没有部署或修改服务端。没有运行全量 Flutter／Android 测试，未执行 iOS 真机登录、订阅价格／资格、购买／Restore、扫描或崩溃上报端到端验收；4 项 Golden 失败仍是明确的未关闭验证项。
+
 <a id="subscription-config-sku-limit"></a>
 
 ## 2026-10-15 页面展示 SKU 最多 3 个（本地验证）
@@ -605,6 +645,46 @@ Code Review 自查覆盖计数口径、直接请求绕过、存量数据保留�
 
 详细对照输出位于忽略目录 apps/workers-api/.wrangler/pglite-lifetime/；没有把原始日志或基线源码快照加入 docs。上述定位与验证阶段未执行远端部署、数据库业务操作、依赖升级或 Git commit／push。
 
+<a id="subscription-dynamic-dev-release"></a>
+
+## 2026-10-16 动态商品准入 Git 交付与 Linux dev 发布
+
+### 来源与部署
+
+- 用户明确授权提交推送并重新部署 dev。原合并提交 06f420a072463454d8eda21c9fd09bf18768eda5 已推送 github/dev，本地与远端 SHA 核对一致，工作区干净；源功能分支 e6f986f 的代码／配置／测试文件在合并中保持，文档冲突按历史检查点解决。
+- 登录目标为 kd201（192.168.50.201，系统 hostname=srs-node-test1）。独立回读发现既有 watcher 已取得该提交并持有 watch.lock，因此接续等待该轮自动发布，没有并发启动第二次部署、修改 watcher 配置或手工覆盖状态。
+- watcher 采用 Node 22.22.1／pnpm 11.9.0，远端 11 个 Vitest 文件／112 项通过，包含完整扫描文件；后续既有脚本检查与 Linux API／Admin 构建完成。实际发布预检确认 toccards_test／PostgreSQL 18／识别服务可达，pendingMigrations=[]；测试夹具输出的 pending 列表不作为实际迁移结果。
+- 发布 release 为 branch-dev-06f420a07246-20261016105341。10:59 已独立回读到新 current；11:04–11:22 进一步核对 manifest、运行文件和来源检出。manifest source=kd201-branch-watcher，sha 为完整 06f420a；watcher 来源检出 clean，安装的 watcher 脚本与该提交版本一致。
+
+### 数据库、备份与配置保留
+
+- 只读 PostgreSQL 会话确认 default_transaction_read_only=on、数据库 toccards_test、版本 18.6；ledger 仍为 15 项，最新 0014_subscription_display_config.sql。迁移容器 exited/0，日志逐项跳过已有 0000–0014，没有执行新 migration。原卷 toccards-linux-test_postgres-data 保留，挂载点仍为 /var/lib/postgresql/data。
+- 发布前备份：toccards-test-20261016-105343-before-branch-dev-06f420a07246-20261016105341.dump，1,135,415,530 字节；独立 pg_restore --list 退出 0，列出 336 项，临时 .tmp 文件不存在。未执行恢复演练。
+- shared/.env 权限仍为 600，完整 SHA-256 仍为 aa18acda180ef63978529f52f36bd03a10434d36f344308f9444db45d7963346，与发布前一致；API、DB、Web 容器环境数组的排序哈希也与发布前分别一致。没有更换目录／验单 Key、插件 Key、数据库密码或代理设置；记录仅保存哈希与存在性，不保存凭据明文。
+- API／DB healthy，Web running，migrate exited/0；API 无宿主端口绑定。既有 billing_product 8 条、展示配置 1 条、非空生效指针 0 条、动态商品审批 scope 记录 0 条。本轮未审批 cardx.month、未启用 Page／Modal、未进行用户订单或权益业务写操作。
+
+### 产物与 HTTP 独立核对
+
+- 本地从同一干净提交执行 build:dev，Linux bundle 的 3 项检查及 Admin development 构建退出 0。API 运行 /app/server.mjs、Linux release 文件与本地批准构建三者 SHA-256 均为 4cb4348eabed004a2094e61e070c4413f27a22375e934635353a2d8e36c95bf0。Web 运行代理脚本与 release 文件匹配。
+- Admin 容器内 11 个文件与 Linux release 原始字节全部匹配；HTTP 的 10 个 JS／CSS 文件与本地同提交构建原始字节一致。HTTP HTML 与 Linux release 一致，跨 Windows 构建仅有 12 个 CR 字符差异：HTTP 为 1048 字节，本地为 1060 字节，去 CR 后 SHA-256 同为 dea8227c2992991902bc7d4991c077bc9cde81f01fdf5e24357e8425d2ff11bf。不将该结果描述为跨平台 HTML 原始字节一致。
+- 10 项 HTTP 检查通过：health／Admin 首页 200；未认证 auth/me、Admin 商品目录和审批 POST 均 401；新增长期注册表 iOS 200、scope=development:com.kando.kandoApp.beta、products=[]、no-store；Google 注册表为空，非法平台 422；Page／Modal 均 200 且 data=null。
+- 在 API 容器实际环境中，用本提交目录实现执行只读 Apple 目录探测，9 次 GET 均为 200，读取 beta App 6790245922／组 22251901 的 5 个订阅及 cardx.lifetime。cardx.month 可见，但仍未审批；目录商品仍显示 MISSING_METADATA，不据目录读取推断 StoreKit 可售、资格或购买成功。
+- 完成时 current／manifest／last-deployed 均指向 06f420a，失败标记不存在，watcher 与 deploy 锁均空闲。后续文档补证提交可以只推进 last-seen；运行源码 SHA 与 Git 文档提交须分别报告。
+
+### 验收边界
+
+本轮完成的是 dev 的 API／Admin 重新部署及上述运行核对；未发布 prod、营销站或 Flutter 签名包。真实 Admin 登录态审批／启用、StoreKit 价格／资格／购买／Restore、收入平台实际接收和正式旧包／真机仍待验。1.0.4／1.0.5 恢复新 SKU 的限制不因本次服务端发布而消失，见 [兼容 AI 执行版](../03-data-api/app-backward-compatibility-ai-guide.md)。本轮没有回查 GitHub 托管 CI，不将服务器 watcher 的测试结果写成 GitHub CI 已通过。
+
+精简运行回读、批准构建哈希和 HTTP 结果保留在忽略目录 apps/workers-api/.wrangler/dev-deploy-06f420a-20261016/；原始日志、基线副本和任何凭据均不加入 docs。
+
+## 2026-10-16：iOS 测试环境内部安装包 1.0.5 (167)
+
+- 构建输入：从构建前干净且与远端一致的 `dev@d1ec5928f7722597288b2871c249624edc9491e8` 构建。源码版本为 `1.0.5+166`，执行 `./tool/release_ios.sh --env test --pgy`；脚本完整退出 0，并在全部制品门禁通过后将 `apps/flutter-app/pubspec.yaml` 同步为 `1.0.5+167`。这是首个包含动态订阅商品注册能力的签名测试包，包含 `weekly.trial`、`yearly.pro`，注册表按 API、环境与 Bundle ID 隔离。
+- 环境与依赖：`config/test.json` 校验通过，dev health `http://192.168.50.201:8080/api/v1/health` 返回 `status=ok`。依赖解析没有改变锁定依赖；根 `pubspec.lock` 与 iOS `Podfile.lock` 的 SHA-256 分别保持为 `0d85580159d1c598b6a61e32f9ad77c6a5013eaeb586ac29d9836d8b7e379021` 和 `d0879ca1f7222cbc2de5bd0d33a414c834eaec2235f469322ffd171ab0f75793`，与 166 构建一致，没有依赖更新。
+- 本地验证：`flutter analyze` 通过；共享 `subscription-core` 12 项通过，App 发布配置、环境及订阅相关 8 个定向测试文件 116 项通过。构建后补跑当前 16 个订阅／权益／启动门禁测试文件，165 项全部通过。这些范围不包含此前失败的 4 项 Golden；Profile 升级横幅、订阅成功 300ms 帧、订阅配置底部页和订阅成功页的像素差异本轮没有重录或关闭，仍是明确待验项。
+- 构建结果：依赖解析、Xcode Archive、IPA 导出、签名校验、dSYM 覆盖与保存流程均退出 0。保存制品的独立只读审计确认 `com.kando.kandoApp.beta / 1.0.5 (167)`、最低 iOS 16、Apple Development 签名、`get-task-allow=true`、App Attest `development`，包含测试 Firebase `card-ai---test` 与 dev API `http://192.168.50.201:8080/api/v1`，未命中生产 API。描述文件包含 6 台设备。IPA 的 42 个唯一 Mach-O UUID 均有匹配 dSYM，缺失和额外 UUID 均为 0；压缩包内 `cupertino_http` 与 `objective_c` 各有一份 UUID 相同的重复 dSYM，不影响覆盖或符号化。
+- 保存与保留：IPA 为 39,946,633 字节，SHA-256 `9394ee5ff84c1dade39cf294cb575b6be588ae1823870b0bc5451b29c2014277`；`dSYMs.zip` 为 61,233,095 字节，SHA-256 `38bc3b024815b316118f66b690c07b6b4b9fa77105be9176f522cdaca8bce84a`。两份 ZIP 完整性检查通过，保存于 `~/Downloads/CardAI-Packages/com.kando.kandoApp.beta/CardAI-Test-1.0.5-167/`。新版本完整保存后，旧 164 版移入废纸篓；当前保留 165、166、167，正式包及 Xcode Archives 不受影响。
+- 边界：本次没有安装设备、上传蒲公英／TestFlight／App Store Connect、提交或推送 Git，也没有部署或修改服务端。4 项 Golden 差异仍未关闭；没有完成真实 Sandbox 购买、Restore、动态新 SKU、收入平台实际接收或真机端到端验收。
 <a id="subscription-store-price-rounding"></a>
 
 ## 2026-10-16 StoreKit 价格浮点表示导致周卡被过滤
@@ -717,6 +797,16 @@ Code Review 自查覆盖计数口径、直接请求绕过、存量数据保留�
 - 符号与完整性：`Card AI Test.ipa` 为 39,927,489 字节，SHA-256 `15a683cf03eb27af8023d7aa06e2d036ba8dad9303f3b0a6f3c305241702f71a`；`dSYMs.zip` 为 61,217,958 字节，SHA-256 `dc63ffff7f7f6ae7337532fbb9808967e696a5ac9120a2acce8e67b26f4e36f4`。两份 ZIP 完整性检查通过，42/42 个唯一 Mach-O UUID 有对应 dSYM，缺失／额外均为 0。44 个 dSYM bundle 中 43 个通过 `dwarfdump --verify`；`App.framework.dSYM` 有 169 个 Flutter AOT DWARF range 实际错误，命令输出包含 2 条汇总后共 171 条 `error:`，不能声称全部 dSYM 深度校验通过。
 - 保存与边界：制品保存于 `~/Downloads/CardAI-Packages/com.kando.kandoApp.beta/CardAI-Test-1.0.5-172/`；新版本完整保存后将旧 169 版移入废纸篓，当前保留 170、171、172。本次未安装设备、上传蒲公英／TestFlight／App Store Connect，也未执行真实登录、扫描、购买、Restore、崩溃上报或真机启动验收；未部署、迁移数据库、提交或推送 Git。
 
+<a id="linux-dev-manual-02b800e"></a>
+
+## 2026-10-19 Linux dev 手工发布 `02b800e`
+
+- 发布来源为本地干净 `dev@02b800e5bd6947c69d43b6fbbc1ab2dffea59e13`，执行 `pnpm --filter @kando/workers-api deploy:dev`，目标为 kd201 Linux dev；发布清单记录 `branch=dev`、`working_tree_dirty=false`、`source=deploy-dev`。release 为 `manual-02b800e5bd69-1792401770228`，`current` 与 `shared/current-release` 均指向该版本。
+- 发布前 Linux 预检通过：数据库 `toccards_test`、PostgreSQL 18、CF 识别服务可达、`pendingMigrations=[]`。发布前备份为 `toccards-test-20261019-172257-before-manual-02b800e5bd69-1792401770228.dump`，1,135,483,183 字节；备份临时文件已清理，未执行恢复演练。
+- 远端发布完成后，API／DB 容器分别为 healthy，Web 容器 running，migration 容器退出码 0；PostgreSQL ledger 为 15 项，最新 `0014_subscription_display_config.sql`。本次没有待执行 migration，也没有业务 SQL 写入。
+- 独立 HTTP 烟测：`GET /api/v1/health` 返回 200／`{"status":"ok"}`，Admin 首页返回 200，未登录 `/api/v1/auth/me` 返回 401，`GET /api/v1/subscription-display-config?type=page&platform=ios` 返回 200／`{"success":true,"data":null}`。current release 中 API bundle SHA-256 为 `a3d3b1fe5433d214ba2921355be480f9f8f0c4370c1ad6ebebbc025ec5c79138`，运行文件与 release 文件一致。
+- 本次为未推送本地提交的手工发布：watcher 的 `last-seen-sha` 仍为 `c23ae02`，`last-deployed-sha` 仍为 `06f420a`；未修改 watcher 状态、未执行 Git push。prod、旧 CF dev、营销站、Flutter 制品、真实登录、真实图片识别、购买／Restore 和完整真机验收均未执行。
+
 ## 2026-10-19 Home 顶部模式 Tab 视觉调整
 
 按用户截图将 Home 的 Overview／Performance 从描边胶囊改为纯文字与选中下划线：两项均为 16px，选中项文字和 2px 底线使用 `KandoColors.accent`，未选中项使用同一主色的 45% 不透明度。点击时不显示默认按压覆盖或水波纹。Tab 宽度在切换时不变；窄屏空间不足时货币控件换到下一行，保留完整字号。原 Tab 状态、埋点、Free 顶部订阅入口和货币选择逻辑不变。
@@ -730,6 +820,21 @@ Code Review 自查覆盖计数口径、直接请求绕过、存量数据保留�
 从 `codex/dev-1.0.6@6b9edc5d` 的干净工作区修改 iOS 订阅 Page／Modal 的共同购买区：有效后台配置为 `custom` 时只显示当前实际基础或关联试用 SKU 的自定义说明，空文本不显示说明；`auto` 时显示按 StoreKit 商品及资格生成的摘要，两者不再叠加。试用资格 unknown／ineligible 时沿用中性价格摘要，屏蔽可能误导的免费承诺。后台表单提示同步反映这一行为。原 PRD 1.14 要求固定摘要始终展示，当前用户指令已改变此规则；冻结 PRD 保留，实际消费规则更新至[客户端流程](../01-flows/subscription-display.md)与[服务端合同](../03-data-api/subscription-display-config.md)。未修改 V1 字段、服务端保存、StoreKit 价格校验、购买前复核、本地兜底或 Android 路径。
 
 本地 `flutter test --no-pub --dart-define-from-file=config/test.json test/subscription_display_test.dart test/subscription_restore_ui_test.dart` 86/86 通过，新增用例覆盖 Page／Modal 的基础与关联试用自定义文案、切换自动说明、空自定义及独立试用 eligible／unknown／ineligible 资格；`flutter analyze --no-pub` 无问题。`pnpm --filter @kando/admin-web test` 67/67、`pnpm --filter @kando/admin-web type-check`、`git diff --check` 均通过。未在真实 Admin 页面保存配置，也未以真机读取后台配置或执行购买／Restore；未构建、安装或发布包含本次改动的新 App 包，未部署服务端、迁移数据库或推送 Git。
+
+<a id="linux-dev-redeploy-4f1ded1"></a>
+
+## 2026-10-20 09:17–09:22 Linux dev 重新部署与独立验收
+
+- 来源为干净的本地 `dev@4f1ded10008edca6e3eb89ed472b8fda06c68988`，本轮未推送远端。发布前实际运行的是 watcher 于 2026-10-19 发布的 `dev@be50921`／`branch-dev-be5092129aab-20261019173745`，不是此前手工 release；该状态来自独立 SSH 回读。相对运行源码，Linux 范围仅修改 Admin 订阅表单说明提示，Workers、共享包、部署脚本和 migration 文件均未改变；Flutter 增量不属于本次服务器发布制品。
+- 本地执行 `pnpm --filter @kando/workers-api deploy:dry-run:dev`，Admin development／auth-core／Linux API 构建及 3 项独立 Linux bundle 检查退出 0。固定发布包 `linux-release-RuYmXd.tar.gz` 为 2,135,850 字节，SHA-256 `e4539426f5b57fb40fa6a8c68f11760ae4c16fa288d7f039974b010fad521e12`；65 个归档条目已检查，无私有环境文件、密钥或数据库备份。上传后校验同一归档哈希，再调用包内既有 `deploy/linux/ci/deploy-release.sh`，未修改或跳过发布门禁。
+- 手工发布期间持有既有 watcher 的 `watch.lock`，发布脚本自行持有 `shared/deploy.lock`；候选预检和标准发布预检均确认 `toccards_test`、PostgreSQL 18、512／cosine／Top 5 识别契约可达、`pendingMigrations=[]`，才继续备份与发布。新 release 为 `manual-dev-4f1ded10008e-20261020T091702`，`current`／`shared/current-release`／manifest 指向一致；manifest 为 `branch=dev`、`working_tree_dirty=false`、`source=deploy-dev`，完整源码 SHA 与上述提交一致。
+- 发布前备份 `toccards-test-20261020-091746-before-manual-dev-4f1ded10008e-20261020T091702.dump` 为 1,135,484,781 字节；发布后独立执行 PostgreSQL 18 `pg_restore --list` 退出 0，读取 336 项，临时文件不存在。未做恢复演练。独立只读 PostgreSQL 会话确认数据库为 `toccards_test`、版本 18.6、`default_transaction_read_only=on`；ledger 15 项／最新 `0014_subscription_display_config.sql`，与发布包 15 个 migration 文件一致，发布后预检无待执行项。migration 容器 exited/0，本次未执行新 migration 或业务数据写入。
+- API／DB healthy、Web running；API／DB／Web 的环境数组哈希、端口绑定和挂载卷身份与发布前一致，原 PostgreSQL 18 数据卷及挂载目录保留。共享 `.env` 完整哈希保持不变且权限仍为 600，watcher 配置和脚本哈希未变。Web 的 `docker inspect` 挂载列表只改变排列顺序，逐项核对卷名和挂载点一致，不据此误报为换卷。
+- 发布目录的 28 个 API／Admin／migration 文件与批准包 SHA-256 全部匹配；运行 API `/app/server.mjs`、Web 代理脚本和 Admin 容器内 11 个文件均与对应发布文件一致。API bundle SHA-256 仍为 `a3d3b1fe5433d214ba2921355be480f9f8f0c4370c1ad6ebebbc025ec5c79138`，与发布前相同。
+- 从开发机访问内网入口的 8 项 GET 烟测通过：health／Admin 首页 200，未登录 auth/me／Admin 订阅配置列表 401，iOS Page／Modal 及 Google 展示配置 200，非法页面类型 422；配置接口均为 `no-store`。HTTP 返回的全部 11 个 HTML／JS／CSS 文件与批准构建原始字节一致。当前 iOS Page／Modal 已有生效配置，分别返回 revision 9／4；Google 为 `data:null`。本轮仅只读核对，未创建、审批、保存或切换任何订阅配置；不沿用历史 `data:null` 作为当前运行结论。
+- 发布完成后 watcher 的 last-seen／last-deployed 均仍为 `be50921`，失败标记不存在，两把锁均空闲；未手改 watcher 状态或改变跟踪分支。后续远端 dev 的相关提交仍可能触发正常自动部署。证据保存在忽略目录 `apps/workers-api/.wrangler/dev-redeploy-4f1ded1-20261020/`，未把原始日志或凭据写入 docs。
+
+本轮未重新运行完整 Workers／Flutter／App 兼容矩阵或 GitHub CI，未制作或安装新 Flutter 包，未执行真实管理员登录交互、真机扫描、StoreKit 购买／Restore、旧正式包验收、prod／营销站发布或 Git push。合并阶段已完成的订阅 86 项、Admin 67 项及静态检查不记为本轮重跑；当时 Home 77 项通过、2 项整页 Golden 失败的边界仍保留，本次服务器部署不关闭这些视觉基线问题。
 
 ## 2026-10-20 iOS 测试环境 Release 内部安装包 1.0.5 (173)
 
@@ -786,6 +891,34 @@ Code Review 完成代码及调用方自查，无阻断项：新增字段只进�
 - 符号与完整性：`Card AI Test.ipa` 为 39,926,843 字节，SHA-256 `525d53d9c615176dfbe82941559571e5d6473add81db6c64cc7a07d41e1dbf43`；`dSYMs.zip` 为 61,218,861 字节，SHA-256 `c3e6741e7765757f8b88a6c9c66601a328e93e244a9bf234e8158cf319bc7bf9`。两份 ZIP 完整性检查通过，IPA 的 42 个唯一 Mach-O UUID 均有 dSYM，缺失／额外 UUID 均为 0。44 个 dSYM bundle 中 43 个通过 `dwarfdump --verify`；仅 `App.framework.dSYM` 有 169 个 Flutter AOT parent-range 实际错误，另有 2 条汇总 error 行，不能声称全部 dSYM 深度校验通过。
 - 保存与边界：制品保存于 `~/Downloads/CardAI-Packages/com.kando.kandoApp.beta/CardAI-Test-1.0.5-176/`；完整保存后将最旧的测试包 172 移入废纸篓，当前保留 173、174、176。本次未安装设备、上传蒲公英／TestFlight／App Store Connect，也未执行真实登录、扫描、StoreKit 商品读取、购买／Restore、崩溃上报或真机启动验收；未部署、迁移数据库、提交或推送 Git。
 
+<a id="linux-dev-redeploy-f6f5ab3"></a>
+
+## 2026-10-21 09:40–09:44 Linux dev 发布 Singular 事件名限制与审核回显修复
+
+- 发布来源为干净的本地 `dev@f6f5ab339d370f300d524eba935c71ff09d5cbaa`，包含 `391e6ab` 的 Admin／API 修复；本次未推送 Git。发布前独立回读的实际 current 为 `branch-dev-b1f9e63d004e-20261020093144`／`dev@b1f9e63`，watcher last-seen 为 `96bf376`，last-deployed 为 `b1f9e63`。相对该运行基线，Linux 发布范围仅变更 Singular 审批事件名 32 字符写入校验、当前作用域的目录名称字段及审核弹窗回显；没有部署脚本、数据库 migration、依赖或 Flutter 原生实现变更。App 源码版本 1.0.5+176 不代表本轮制作或安装了新 App 包。
+- `pnpm --filter @kando/workers-api deploy:dry-run:dev` 退出 0，Admin development／auth-core／Linux API 构建完成，3 项 Linux bundle 检查全部通过。固定包 `linux-release-btIBqN.tar.gz` 为 2,136,286 字节，SHA-256 `bb751d6bfcfcaad3d693a2ebd37781189776a08f0d6342e9323f95647cf43210`；65 个条目通过路径和私有文件检查，上传后哈希一致。仅上传白名单产物，未打包真实环境文件、密钥或数据库备份。
+- 手工发布期间持有既有 watcher 的 `watch.lock`，复用包内 `deploy/linux/ci/deploy-release.sh` 和其 `shared/deploy.lock`。候选和标准发布预检均通过：`toccards_test`、PostgreSQL 18、识别 512／cosine／Top 5 契约、`pendingMigrations=[]`；候选预检显式拒绝任何待执行迁移，未放宽既有门禁。release 为 `manual-dev-f6f5ab339d37-20261021T093912`，current／shared current-release／manifest 一致，manifest 为 `branch=dev`、`working_tree_dirty=false`、完整 SHA 与上述源码一致。
+- 发布前备份 `toccards-test-20261021-094013-before-manual-dev-f6f5ab339d37-20261021T093912.dump` 为 1,135,595,148 字节；发布后独立 `pg_restore --list` 退出 0，读取 336 项，临时文件不存在。未做恢复演练。独立只读 PostgreSQL 会话确认 18.6、数据库 `toccards_test`、`default_transaction_read_only=on`；ledger 15 项／最新 `0014_subscription_display_config.sql`，与包内 migration 文件一致，发布后预检仍无待执行项。migration 容器 exited/0，本次没有新 migration 或业务 SQL 写入。
+- API／DB healthy、Web running；原 PostgreSQL 18 数据卷和扫描图片卷保留，API／DB／Web 的环境数组哈希、端口绑定和挂载卷身份与发布前一致。共享 `.env` 完整哈希不变、权限仍为 600；watcher 环境和脚本哈希不变，未更换 Key／密码／代理设置，未记录或输出凭据明文。完成时两把锁均空闲，watcher last-seen／last-deployed 仍为 `96bf376`／`b1f9e63`，失败标记不存在；没有手改 watcher 状态或触发第二轮自动发布。
+- 发布目录的 28 个 API／Admin／migration 文件与批准归档哈希匹配，运行 API `/app/server.mjs` 与 Web 代理脚本均匹配发布文件；API SHA-256 为 `8cff134aea470c951db909e2cb2832fb4ef11f974efad10f002d8582114c6d7c`。Admin 容器内及开发机通过 HTTP 取得的 11 个 HTML／JS／CSS 文件均与批准构建原始字节一致，确认新 Admin 与 API 配套运行。
+- 12 项内网 GET 烟测通过：health／Admin 首页 200；未登录 auth/me、Admin 配置和商品目录 401；iOS Page／Modal 及 Google 展示读取 200，非法类型 422；iOS／Google 商品注册表 200，非法平台 422。公开订阅接口均为 `no-store`。Page／Modal 分别为 revision 10／4，iOS 注册表为当前 development／beta Bundle 作用域、4 个商品；这三份公开响应的原始字节哈希与发布前完全相同。未创建、审批、保存或切换订阅配置。
+
+本轮实际重跑的是发布构建和 3 项 bundle 检查、远端预检及上述运行验收；此前同源码合并阶段的 Admin 72 项、订阅 API 65 项、Flutter 订阅 86 项及类型／静态检查不是本轮重跑。32 字符与回显的组件／内存 PostgreSQL 反证和回归见[本地修复记录](#singular-admission-event-name)，新代码上线由产物匹配证明；未执行真实管理员登录态的审核回显、重新审批或超限提交，也未新增真实交易验证。未重新运行完整 Workers／Flutter／旧包兼容矩阵、GitHub CI、真机扫描、StoreKit 购买／Restore 或 Singular 平台接收；未发布 prod、营销站或 Flutter 制品，未执行 Git push。原始证据位于忽略目录 `apps/workers-api/.wrangler/dev-redeploy-f6f5ab3-20261021-xcxgcfis/`，未将原始日志或私有配置写入 docs。
+
+<a id="trial-conversion-dev-release-51323e7"></a>
+
+## 2026-10-21 16:28–16:33 Linux dev 发布试用转付费修复并应用 0015
+
+- 来源为干净的本地 `dev@51323e75a90e645512c08579c061f1b2736c4d3e`，包含 `fd7aefd` 的订单分类修复。本轮开始时实际运行 `dev@10ff05e`／`branch-dev-10ff05ece3be-20261021095942`，API／DB healthy、Web running。候选只新增 PostgreSQL `0015_trial_conversion_status.sql` 及对应 Notifications V2／订单事实逻辑；Admin 业务代码、依赖和部署脚本未改。
+- 先按实际 SQL 的 CTE 条件在 `default_transaction_read_only=on` 会话核查：16:07 及授权后 16:26 均为 0 条候选，ledger 仍为 15 项／最新 0014。发布准备阶段没有执行 migration 或切换应用；向用户明确说明历史订单回填及不可自动反向回退的边界，收到用户明确“允许”后才执行本次远程 0015 与部署。
+- 本轮本地执行 Workers 的 4 个实际源测试文件（billing-order-facts、apple-notification-routes、apple-product-policy、trial-conversion-status-migration），使用标准 `.wrangler` 排除、`--maxWorkers=1 --no-file-parallelism`，退出 0，72 项全部通过；Workers type-check 及预检测试 8/8 通过。`deploy:dry-run:dev` 完成 auth-core／Admin development／Linux API 构建，3 项 bundle 检查通过。固定包 `linux-release-FG8gq5.tar.gz` 为 2,137,372 字节，SHA-256 `9e00e9818e5576f07837a4ec3d472a2a84595695ff81df5a156a632665f36f18`；66 个条目无私有环境／密钥／数据库备份，上传后哈希一致，授权后再次校验并从同一归档重新解包。
+- 准备阶段备份 `toccards-test-20261021-161105-verified-before-candidate-dev-51323e75a90e-20261021T160943.dump` 为 1,135,597,657 字节，`pg_restore --list` 读取 336 项；授权后既有发布脚本另行生成最新发布前备份 `toccards-test-20261021-162819-before-manual-dev-51323e75a90e-20261021T162814.dump`，1,135,597,728 字节，独立目录读取同为 336 项，临时文件均不存在。两份备份均未做恢复演练。
+- 发布期间持有既有 watcher 的 `watch.lock`，由包内标准 `deploy-release.sh` 自行持有 `shared/deploy.lock`，未修改发布脚本。授权只允许候选的 `0015`：候选与标准预检均确认 `toccards_test`、PostgreSQL 18、向量 512／cosine／Top 5 可达，唯一待执行项为 0015。标准迁移容器逐项跳过 0000–0014，16:31:17（北京时间）提交 0015，日志明确 `UPDATE 0`、迁移记录插入及 `COMMIT`；历史订单实际更新 0 行。独立只读回查 ledger 为 16 项／最新 0015，发布后预检 `pendingMigrations=[]`；16:37 以同一 CTE 再核查待回填候选仍为 0。不能把迁移已执行写成历史订单已转换若干条，也不能因此声称真实 Apple 通知已验收。
+- 新 release 为 `manual-dev-51323e75a90e-20261021T162814`，current／shared current-release／manifest 一致，manifest 为 `branch=dev`、`working_tree_dirty=false`、完整源码 SHA 与上述提交一致。API／DB healthy、Web running、migration exited/0；PostgreSQL 18.6 原卷及图片卷保留。私有 `.env` 完整哈希和 600 权限、API／DB／Web 环境数组哈希、端口和挂载卷身份、watcher 配置／脚本均与发布前一致。watcher last-seen／last-deployed 仍为 `10ff05e`，失败标记不存在，完成时两把锁空闲；没有手写 watcher 状态或 Git push。
+- 发布目录 29 个 API／Admin／migration 文件均匹配批准包；API 运行 `/app/server.mjs` 的 SHA-256 为 `b813fc90f8793a69c96bc058bec88d18ba01502b58447b21f2e44b332f8909b2`，与发布文件一致，Web 代理脚本也匹配。Admin 容器内及 HTTP 取得的全部 11 个 HTML／JS／CSS 文件与批准构建原始字节一致。
+- 12 项 GET 烟测通过：health／Admin 首页 200；未登录 auth/me、Admin 配置和商品目录 401；iOS Page／Modal／Google 展示读取 200，非法页面 422；iOS／Google 商品注册表 200，非法平台 422。公开订阅接口 `no-store`；Page／Modal 当前 revision 1／4，iOS 当前作用域 7 个注册商品，这三份响应哈希与本轮发布前采样完全一致，未保存／审批／启用任何订阅配置。此处是本次 16:28 前采样，不沿用上午 release 的 Page revision 10 或 4 个注册商品结论。
+
+本次已完成 dev 的授权迁移及 API／Admin 发布，prod、旧 CF dev、营销站、Flutter 制品和 Git 远端均未操作。未跑完整 Workers／Flutter／旧包兼容矩阵或 GitHub CI；未做真实 Apple 通知、StoreKit 购买／Restore、真实管理员登录统计／筛选／导出、真机或收入平台端到端验收。应用回退不逆向迁移；本轮没有触发回退或进行数据库恢复。原始证据在忽略目录 `apps/workers-api/.wrangler/dev-redeploy-51323e7-20261021-rgbf580c/`，未把日志、数据库备份或私有配置加入 docs。
 <a id="collection-item-edit-duplicate"></a>
 
 ## 2026-10-21 收藏编辑重复项 500 修复（本地）
@@ -819,6 +952,20 @@ Flutter 3.44.5／Dart 3.12.2 下，`subscription_restore_ui_test.dart` 55/55、`
 - 验证与签名：发布脚本执行 `flutter clean`、锁定依赖解析和 `flutter analyze`，均通过；本轮重新运行订阅展示与恢复 UI 测试 91/91、390×844 弹窗 Golden 定向测试 1/1。Release-test Archive 与内部 IPA 生成成功；IPA 内 373 个文件与 Archive 逐字节一致，App 与 41 个 Framework 共 42 个组件均通过严格签名校验且均为 Apple Development。最终 `get-task-allow=true`、App Attest=`development`、Apple Sign In=`Default`；描述文件有效至 2027-09-07，包含 6 台登记设备。
 - 符号与完整性：`Card AI Test.ipa` 为 39,927,527 字节，SHA-256 `36c303fd2073489cfc009722f87ebc4641d1da42f8b7784ea48ca1df69d3c71c`；`dSYMs.zip` 为 61,219,053 字节，SHA-256 `af9162ac607801314486eb463bfa3d922a7718ca84d3008e0bcffa689f001156`。两份 ZIP 完整性及与 Archive 的逐文件对照通过，42/42 个唯一 Mach-O UUID 有覆盖，缺失／额外均为 0。44 个 dSYM 中 43 个通过深检；仅 `App.framework.dSYM` 有 169 个 Flutter AOT parent-range 实际错误，另有 2 条汇总 error 行，不能声称全部 dSYM 深度校验通过。
 - 保存与边界：制品保存于 `~/Downloads/CardAI-Packages/com.kando.kandoApp.beta/CardAI-Test-1.0.5-177/`；完整保存后将最旧测试包 173 移入废纸篓，当前保留 174、176、177。本次未安装设备、上传蒲公英／TestFlight／App Store Connect，也未执行真实登录、扫描、StoreKit 商品读取、购买／Restore、崩溃上报或真机启动验收；未部署、迁移数据库、提交或推送 Git。
+
+<a id="linux-dev-redeploy-b0b6496"></a>
+
+## 2026-10-22 09:45–09:51 Linux dev 发布收藏重复项与订阅周均价增量
+
+- 来源为干净的本地 `dev@b0b649665f8785266768ccc67036d40d72ea233a`，包含 `40d6c9c` 的收藏编辑重复项 409 修复及 `4b997fd` 的订阅周均价配置。发布前实际运行 `dev@c4b39ed`／`branch-dev-c4b39ed9a1ee-20261021165343`，API／DB healthy、Web running，watcher 与 deployment 两把锁空闲。相对该运行基线，Linux 发布范围为收藏 API、订阅配置 API 与 Admin；Flutter 源码／版本变化未作为 App 制品发布，依赖、部署脚本及 migration 文件没有变化。
+- 本轮实际执行 Workers 的 portfolio/items、subscription-config/model、catalog、routes.postgres 四个测试文件，使用正式测试入口的 `.wrangler` 排除、`--maxWorkers=1 --no-file-parallelism`，88/88 通过；Admin 77/77、两端 type-check、预检测试 8/8 通过。`deploy:dry-run:dev` 完成 auth-core／Admin development／Linux API 构建及 3/3 bundle 检查。固定包 `linux-release-G68e7c.tar.gz` 为 2,138,780 字节，SHA-256 `3445ed177f102c3a35a0454b3d94f262414234c9716078188ef37723b3822311`；66 个归档条目未包含真实环境、密钥或数据库备份，上传后哈希及 29 个运行文件逐项一致。
+- 手工发布持有既有 watcher 的 `watch.lock`，复用包内标准 `deploy/linux/ci/deploy-release.sh` 与其 `shared/deploy.lock`。候选、标准发布及发布后预检均确认独立 `toccards_test`、PostgreSQL 18、识别 512／cosine／Top 5 可达及 `pendingMigrations=[]`；不允许本次候选执行新增迁移。标准迁移容器逐项跳过 0000–0015、退出 0；独立只读回查 PostgreSQL 18.6、ledger 16 项／最新 `0015_trial_conversion_status.sql`，本次没有执行新增 migration 或历史订单回填。
+- 发布前备份 `toccards-test-20261022-094530-before-manual-dev-b0b649665f87-20261022T094348.dump` 为 1,135,717,341 字节，独立 `pg_restore --list` 退出 0、读取 336 项，临时文件不存在；未做恢复演练。备份成功后才更新容器，本轮没有触发应用回退或数据库恢复。
+- 新 release 为 `manual-dev-b0b649665f87-20261022T094348`，current／shared current-release／manifest 一致，manifest 为 `branch=dev`、`working_tree_dirty=false`，源码 SHA 与上述提交一致。API／DB healthy、Web running、migration exited/0。API 运行文件 SHA-256 为 `5225c84c4aa9936e494b9447e6b1be91630608a9a66a114bed30a2f03d36d615`；发布目录全部 29 个 API／Admin／migration 文件、Web 代理脚本、Admin 容器内及 HTTP 取得的全部 11 个 HTML／JS／CSS 文件均匹配批准构建。
+- 12 项 GET 烟测通过：health／Admin 首页 200；未登录 auth/me、Admin 配置和商品目录 401；iOS Page／Modal／Google 展示读取 200，非法页面 422；iOS／Google 商品注册表 200，非法平台 422，公开订阅接口均为 `no-store`。Page／Modal 当前 revision 12／4，iOS 作用域 `development:com.kando.kandoApp.beta` 共 7 个注册商品，三份响应哈希与本轮发布前完全一致；本轮没有保存、审批或启用配置。
+- 私有 `.env` 完整哈希与 600 权限、API／DB／Web 环境数组哈希、端口及原 PostgreSQL／图片／Web 卷身份均保留。配置检查首次按原始 Web 挂载数组比较报顺序差异；逐项核实为相同卷名与目标的排列变化，按 Type／Name／Destination 身份排序后完全一致，未修改服务器挂载。watcher 配置／脚本／状态未改，last-seen／last-deployed 仍为 `c4b39ed`，失败标记不存在，完成时两把锁空闲。
+
+本次仅发布 Linux dev API／Admin，未推送 Git、发布 prod／旧 CF dev／营销站／Flutter 制品或执行远程业务写入。未跑完整 Workers／Flutter／旧包兼容矩阵或 GitHub CI；真实管理员登录态的周均价保存／审批／启用、真实收藏编辑冲突、StoreKit 购买／Restore、真机视觉和收入平台端到端仍未验收，不能用源码测试或产物匹配替代。本地公开响应采样脚本首轮因 CommonJS 与顶层 await 混用未执行，改为 ESM 后三项采样及发布后对照通过；未修改产品代码。原始证据在忽略目录 `apps/workers-api/.wrangler/dev-redeploy-b0b6496-20261022-8ae535f5/`，未将日志、备份或私有配置写入 docs。
 
 ## 2026-10-22 iOS 测试环境 Release 内部安装包 1.0.5 (178)
 

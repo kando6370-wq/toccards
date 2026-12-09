@@ -26,13 +26,60 @@ playRoutes.onError((error, c) => {
   console.error("Google Play request failed", c.req.path);
   return c.json(failure("GOOGLE_PLAY_UNAVAILABLE"), 503);
 });
-playRoutes.get("/entitlements/google/play", async c => {
-  const owner = c.get("owner"), scope = googlePlayScope(c.env);
-  const { cohort: _cohort, ...policy } = await googlePlayAccess(c.env, owner, c.req.raw.headers);
-  return c.json({ success: true, data: { ...policy, package_name: c.env.GOOGLE_PLAY_PACKAGE_NAME ?? null,
+async function currentPolicy(env: Env, owner: AuthenticatedOwner, headers: Headers) {
+  const scope = googlePlayScope(env);
+  const { cohort: _cohort, ...policy } = await googlePlayAccess(env, owner, headers);
+  return { success: true, data: { ...policy, package_name: env.GOOGLE_PLAY_PACKAGE_NAME ?? null,
     installation_binding: scope ? owner.session_id : null,
-    singular_delivery: Boolean(scope && utc(c.env.GOOGLE_PLAY_SINGULAR_SDK_FROM)),
-    account_ref: policy.can_purchase && scope ? await accountRef(c.env, scope, playOwnerId(owner)) : null } });
+    singular_delivery: Boolean(scope && utc(env.GOOGLE_PLAY_SINGULAR_SDK_FROM)),
+    account_ref: policy.can_purchase && scope ? await accountRef(env, scope, playOwnerId(owner)) : null } };
+}
+playRoutes.get("/entitlements/google/play", async c => c.json(await currentPolicy(c.env, c.get("owner"), c.req.raw.headers)));
+playRoutes.post("/entitlements/google/play", async c => {
+  const owner = c.get("owner"), scope = googlePlayScope(c.env);
+  if (!scope) throw new PlayError("GOOGLE_PLAY_UNAVAILABLE");
+  const body: unknown = await c.req.json().catch(() => null);
+  if (!isRecord(body) || body.session_id !== owner.session_id || !Array.isArray(body.purchase_tokens) ||
+      body.purchase_tokens.length > 32 || !body.purchase_tokens.every(tokenValid) ||
+      new Set(body.purchase_tokens).size !== body.purchase_tokens.length || typeof body.expected_revision !== "number" ||
+      !Number.isSafeInteger(body.expected_revision) || body.expected_revision < 0) return c.json(failure("VALIDATION_ERROR"), 422);
+  const tokens = body.purchase_tokens as string[], revision = body.expected_revision;
+  const hashes = await Promise.all(tokens.map(token => playDigest(c.env, scope, "token", token)));
+  // Remove absent purchases first. A slow verification cannot re-grant them after a newer snapshot.
+  const reserved = revision === 0 ? await c.env.DB.prepare(
+    "INSERT INTO google_play_session_inventory(session_id,scope,revision,token_hashes) VALUES(?,?,1,'[]') ON CONFLICT DO NOTHING"
+  ).bind(owner.session_id, scope).run() : await c.env.DB.prepare(
+    `UPDATE google_play_session_inventory SET revision=revision+1, token_hashes=(
+      SELECT COALESCE(jsonb_agg(hash),'[]') FROM jsonb_array_elements_text(token_hashes) AS owned(hash)
+      WHERE jsonb_exists(?::text::jsonb, hash)) WHERE session_id=? AND scope=? AND revision=?`
+  ).bind(JSON.stringify(hashes), owner.session_id, scope, revision).run();
+  if (reserved.meta.changes !== 1) throw new PlayError("GOOGLE_PLAY_INVENTORY_CHANGED", 409);
+  if (tokens.length) {
+    if (typeof body.device_id !== "string" || typeof body.request_nonce !== "string") throw new PlayError("GOOGLE_PLAY_BUILD_UNVERIFIED", 403);
+    const proof = await verifyAndroidInstallation(c.env, body.integrity_token, { deviceId:body.device_id, requestNonce:body.request_nonce,
+      sessionId:owner.session_id, requestContext:["current-purchases",String(revision),...tokens].join("\n") });
+    if (typeof proof === "string" || proof.build?.package_name !== c.env.GOOGLE_PLAY_PACKAGE_NAME?.trim()) {
+      throw new PlayError("GOOGLE_PLAY_BUILD_UNVERIFIED", proof === "unavailable" ? 503 : 403);
+    }
+    const verified: string[] = [];
+    let rejected: PlayError | undefined;
+    for (const [index, token] of tokens.entries()) {
+      try {
+        await syncPurchase(c.env, scope, token);
+        verified.push(hashes[index]!);
+      } catch (error) {
+        if (!(error instanceof PlayError) || !["GOOGLE_PLAY_PLAN_NOT_APPROVED", "GOOGLE_PLAY_RECORD_NOT_FOUND", "GOOGLE_PLAY_UNCLAIMED", "GOOGLE_PLAY_OWNER_CONFLICT"].includes(error.code)) throw error;
+        rejected = error;
+      }
+    }
+    const saved = await c.env.DB.prepare("UPDATE google_play_session_inventory SET token_hashes=?::text::jsonb WHERE session_id=? AND scope=? AND revision=?")
+      .bind(JSON.stringify(verified), owner.session_id, scope, revision+1).run();
+    if (saved.meta.changes !== 1) throw new PlayError("GOOGLE_PLAY_INVENTORY_CHANGED", 409);
+    if (!verified.length && rejected) throw rejected;
+  }
+  const result = await currentPolicy(c.env, owner, c.req.raw.headers);
+  if (result.data.inventory_revision !== revision + 1) throw new PlayError("GOOGLE_PLAY_INVENTORY_CHANGED", 409);
+  return c.json(result);
 });
 playRoutes.post("/entitlements/google/installation", async c => {
   const owner = c.get("owner");

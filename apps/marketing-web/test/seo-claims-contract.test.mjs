@@ -359,10 +359,13 @@ test('new collector guides keep card releases and retailer names distinct', asyn
   assert.match(dungeon, /no cards with a value when checked/);
   assert.match(dungeon, /Hot Topic.*out of stock when checked on October 30, 2026/s);
   assert.match(dungeon, /Unstoppable game cards/);
+  assert.match(dungeon, /<h2>Which Dungeon Crawler Carl cards are being sold\?<\/h2>/);
+  assert.doesNotMatch(dungeon, /## Which Dungeon Crawler Carl cards are being sold\?/);
   assert.doesNotMatch(dungeon, /supports scanning cataloged Dungeon Crawler Carl collectible cards/);
   assert.match(dungeon, /not guaranteed to have a matching record or price/);
   assert.match(dungeon, /Updated 2026-10-30/);
   assert.match(watson, /WatsonTCG.*store, not a separate TCG/s);
+  assert.match(watson, /<h2>Match the card to its game<\/h2>/);
   assert.match(watson, /does not claim Card AI can identify every game, sealed product or item/);
   assert.match(watson, /does not imply a partnership with WatsonTCG/);
 

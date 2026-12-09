@@ -8,7 +8,7 @@
 
 订单统计页原有 `trial_conversion`／“试用转付费”展示、筛选、分页、汇总和 XLSX 导出入口保持不变；本次补齐服务端生成该状态的事实来源。动态准入中标记为试用商品的 SKU，其首笔 Apple 通知确认正金额续费显示为“试用转付费”，第二笔及后续续费显示为“续期付款”。
 
-该分类只作用于真实通知确认订单，并要求同一购买链没有更早正金额付费；零金额、金额缺失、非试用 SKU、升级、宽限期恢复、账单重试恢复和退款状态不改写。PostgreSQL `0015_trial_conversion_status.sql` 回填已误记为续期的历史首扣及退款前状态，不新增 schema。完整判定见[服务端合同](../03-data-api/subscription-display-config.md#trial-conversion-order-status)，本地验证及未发布边界见[验证记录](../05-delivery/VERIFICATION.md#trial-conversion-order-status)。
+该分类只作用于真实通知确认订单，并要求同一购买链没有更早正金额付费；零金额、金额缺失、非试用 SKU、升级、宽限期恢复、账单重试恢复和退款状态不改写。PostgreSQL `0015_trial_conversion_status.sql` 回填已误记为续期的历史首扣及退款前状态，不新增 schema。完整判定见[服务端合同](../03-data-api/subscription-display-config.md#trial-conversion-order-status)，本地验证见[验证记录](../05-delivery/VERIFICATION.md#trial-conversion-order-status)。2026-10-21 Linux dev 已随 `51323e7` 发布，0015 更新 0 条历史订单；真实管理员统计／筛选／导出及真实通知仍待验，详见[dev 发布验收](../05-delivery/VERIFICATION.md#trial-conversion-dev-release-51323e7)，prod 未操作。
 
 ## 2026-10-14 扫描详情原图预览
 
@@ -68,6 +68,8 @@
 - 页面展示 SKU 的“价格展示方式”提供“实际周期价格”“实际周期价格 + 周均参考价”“只展示周均价”“不展示”；关联试用 SKU 在“试用商品展示名称”上方提供同样的下拉框，分别保存和回显。周均两项仅供支持周均折算的订阅周期选择，一次性商品不可选。旧试用关系没有独立设置时继承源 SKU 当前方式，试用项可显式选择另一方式覆盖；选择“不展示”只隐藏新版 App 对应商品卡片的价格区域，购买区仍按当前 SKU 的说明方式显示。“只展示周均价”保存为 `price_mode=weekly` 加可选 `weekly_only=true`，旧版 App 忽略新增字段并按原 weekly 模式展示；协议及平台边界见[服务端合同](../03-data-api/subscription-display-config.md)与[客户端流程](../01-flows/subscription-display.md)。
 - 购买按钮上方说明按当前基础或关联试用 SKU 的说明方式二选一：“自定义文本”只显示该 SKU 的自定义说明，留空则无说明；“自动商品说明”显示 App 按真实商品和资格生成的计费摘要。试用资格未知或无资格时保留 App 的中性价格摘要，不展示自定义试用承诺。后台表单提示与此一致。该新规则覆盖原 PRD 1.14 的固定摘要叠加要求；商品卡片的“不展示”选项仍只影响卡片价格区域，具体 App 行为见[客户端流程](../01-flows/subscription-display.md)。
 
+2026-10-22，“只展示周均价”的 Admin 选项与配套 API 已随干净的 `dev@b0b6496` 发布 Linux dev；后台全部静态文件及公开配置读取验收通过，现有配置未保存／审批／启用。真实管理员登录态的选择、保存、回显与 App 端展示仍待验，见[本次 dev 验收](../05-delivery/VERIFICATION.md#linux-dev-redeploy-b0b6496)。
+
 ### 商品目录与准入
 
 订阅和一次性目录分别加载、重试与缓存本页面已取得的参考数据；不新增后台商品 CRUD 或跨页面目录缓存。旧请求按类型和加载序号隔离，切换后的迟到结果不恢复已清理 ID。读取失败保留表单和已保存 ID；成功为空显示空范围，不能显示成读取失败。
@@ -76,7 +78,9 @@
 
 目录返回未准入商品时显示原因，可准备不生效配置；已知未准入的配置不能在列表启用，编辑生效内容也做提示，最终仍由服务端校验。真实 Apple 目录缺少凭据时如实展示不可用，不使用离线示例替代。价格／资格的 App 展示规则只作运营提示，Flutter 消费的本地实现与待验边界见 [客户端流程](../01-flows/subscription-display.md)。
 
-### 超级管理员商品审批（2026-10-16 本地增量）
+### 超级管理员商品审批（2026-10-16 dev 已发布）
+
+本功能已随 `dev@06f420a` 发布，运行文件与同提交构建／HTTP 静态资源完成核对，见[发布记录](../05-delivery/VERIFICATION.md#subscription-dynamic-dev-release)。本轮没有使用真实 Admin 登录态执行审批或启用，`cardx.month` 仍待超级管理员确认；部署不等于业务审批已完成。
 
 选择 Apple SKU 后，super_admin 可点击“审核商品准入”（关联目标为“审核试用商品准入”）。弹窗明确展示 dev／prod、Bundle 作用域、Product ID、类型和 Apple 状态；审批人填写当前环境确认的 Singular 收入事件名，并确认 Premium 权益及 1.0.4／1.0.5 无法恢复新 SKU 的边界。operator 没有审批入口，服务端也强制返回 403；客户端角色显示不是授权依据。
 
@@ -97,4 +101,4 @@
 
 ### 验证与交付边界
 
-源码与测试见 [订阅配置页面](../../../../apps/admin-web/src/subscription-config/SubscriptionConfigPage.tsx)、[表单模型](../../../../apps/admin-web/src/subscription-config/model.ts)、[写入状态处理](../../../../apps/admin-web/src/subscription-config/mutation.ts)。验证见[本版本记录](../05-delivery/VERIFICATION.md#subscription-config-admin)。本阶段不包含 Flutter 实现、数据库迁移或 dev/prod 发布；真实 Apple 权限、新商品与旧包支持待验边界继续保留。
+源码与测试见 [订阅配置页面](../../../../apps/admin-web/src/subscription-config/SubscriptionConfigPage.tsx)、[表单模型](../../../../apps/admin-web/src/subscription-config/model.ts)、[写入状态处理](../../../../apps/admin-web/src/subscription-config/mutation.ts)。验证见[本版本记录](../05-delivery/VERIFICATION.md#subscription-config-admin)。本节第二阶段开发当时不包含发布；后续已完成[真实目录读取及 Linux dev API／Admin 发布](../05-delivery/VERIFICATION.md#subscription-config-dev-release)，0014 已执行且配置保持不生效。真实登录态操作、新商品与旧包支持仍待验，prod 未发布。

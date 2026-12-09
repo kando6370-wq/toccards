@@ -24,8 +24,9 @@ class AuthSessionInterceptor extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    if (AppConfig.isTestEnvironment && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      options.headers['X-Play-Dev-Metering'] = '1';
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      options.headers['X-Play-Current-Purchases'] = '1';
+      if (AppConfig.isTestEnvironment) options.headers['X-Play-Dev-Metering'] = '1';
     }
     unawaited(_attachCurrentToken(options, handler));
   }

@@ -28,7 +28,7 @@
 |---|---|---|
 | T0 前已存在且能由服务端确认的 Android 数据空间 | 建议保留该空间已有免费首版能力，升级后继续可用。历史收藏、文件夹、价格和扫描记录可读。 | 存量免费用户直接进入首页。在可信计费包且已开放新售时，可从 Profile 的 PRO 入口自愿订阅或点 Restore 恢复，原有免费能力持续有效。老游客按可核验的本端游客空间保留，在既有同端登录迁移中幂等承接资格。删号后重注或无法关联的重装游客按新空间处理，并提前说明。 |
 | T0 后仍使用原免费制品的用户 | 保留该制品已发布的免费合同。进入新计费制品后按服务端确定的批次执行。 | 老包继续能识别、确认及收藏，无需理解新收费错误。首发建议保持旧包可用，后续停止支持须单独评审。 |
-| 新版、新空间、未订阅 | 建议累计 10 次免费扫描，免费文件夹总数 2 个（含默认夹），可查基础 90 天历史。Portfolio / 单卡 Performance、扩展历史、继续建夹和超额扫描可触发订阅。已有资产照常读取、整理或删除。 | 在 Profile、已有 Premium 入口或受限动作展示 Page/Modal，可关闭继续免费使用。游客和注册账号都可购买，权益绑定付款时使用的 Android 空间。 |
+| 新版、新空间、未订阅 | 建议累计 10 次免费扫描，免费文件夹总数 2 个（含默认夹），可查基础 90 天历史。Portfolio / 单卡 Performance、扩展历史、继续建夹和超额扫描可触发订阅。已有资产照常读取、整理或删除。 | 在 Profile、已有 Premium 入口或受限动作展示 Page/Modal，可关闭继续免费使用。游客和注册账号都可购买，订单归入付款时的 Android 空间，会话权益按设备上 Play Billing 的当前购买核验。 |
 | 新版且 Google 权益有效 | 解锁无限扫描、更多文件夹、Performance 和扩展历史。扫描仍使用现有活动队列。 | Profile 的 SUBSCRIBE 区域仅显示 Restore。到期仅对之后的受限动作执行免费策略，已有超额文件夹和卡片继续可访问。 |
 | iOS 原有用户 | 现有 iOS 免费扫描、文件夹、历史范围和 Apple Premium 判断维持现行合同。 | 原 StoreKit 购买、试用、终身、Restore、启动门禁、动态配置与 Apple 账户管理全链回归。Android 购买或退款只改变 Android 权益。 |
 
@@ -42,8 +42,8 @@
 
 1. **进入付费页。** 服务端返回本端策略、已批准并启用的 Page 或 Modal。App 读取 Google `ProductDetails`，将 `(productId, basePlanId, offerId)` 与当前用户可购买的项目求交。展示本地货币、每期实扣金额、周期、自动续订、取消入口和适用的试用转正条款。点击前刷新选择，取该项的 `offerToken`。资格或价格有变时重新展示并让用户再次确认。目录/网络异常时提供重试和返回，避免用缓存报价启动付款。[接入说明][integrate] · [订阅展示政策][policy]
 2. **购买。** 建立游客或注册账号的 Android 会话后，服务端给出不含邮箱或明文 UID 的稳定混淆账号标识（可采用带服务器密钥的 HMAC，最长 64 字符）。带入 Billing 流程并呼出 Google Play 系统确认页。用户取消返回原页面。`PENDING` 显示“等待付款”，`PURCHASED` 把 token 交给服务端验单。App 杀进程或支付后网络中断，重新进入前台查询现有购买并补交，显示“同步中”，避免重复扣款。[购买集成][integrate]
-3. **验单与确认。** 服务端按配置里的 package 调 `purchases.subscriptionsv2.get`，核对准入方案、行项、支付状态、到期、测试属性及 `obfuscatedExternalAccountId` 与当前 Android owner。事务中幂等绑定购买链、发放本端权益、写确认待办。提交后仅由服务端调用 `purchases.subscriptions.acknowledge` 确认需确认的新购买，读取 `acknowledgementState` 处理超时重试。普通续费复用已确认购买。自动续订首次购买的三天期限从成功购买起算。测试交易窗口更短。App 不再抢先确认 Android 交易，iOS 的 `completePurchase` 流程照常。正式扣款金额走独立订单查询，取价失败不阻断已验证权益与确认。[订阅生命周期][life] · [购买资源][v2]
-4. **恢复与归属。** Profile 提供 Restore。已登录用户可从账号详情页进入 Google Play 管理订阅。登录同一 Android 账号、使用原 Play 账号，在重装/新机上查询当前持有的订阅，服务端重新验证。已有链只发给已绑 owner。无匹配结果提示检查两边账号。已绑定其他空间时阻断转移并提供支持。外部重新订阅、RTDN 先到或缺少混淆账号时，优先核对经 Google 返回的关联证据和既有绑定。端外到期后重新订阅应在确认前读取 `outOfAppPurchaseContext.expiredPurchaseToken` 和 `expiredExternalAccountIdentifiers`。临时缺证进入待认领队列并在确认时限前告警。若服务端最终判定本笔新购买无法履约，经核实确属该包和本笔交易后，按 Google 的拒绝履约规则立即全额退款并撤销，记录结果。第一个实现版本可将此动作交由具权限运营人员在 Play Console 处理，并由服务端重新查询、留痕。单个客户端提交他人 token 的冲突只能拒绝该客户端请求，原持有人已交付的购买继续有效。切换账号清空本地权益和购买队列的展示上下文。删号不能代用户取消商店续订，删除流程先给管理入口（对应 package 和 subscriptionId 的 Play 订阅管理深链，必要时回到订阅中心），允许继续删号，禁止旧 token 自动授权给新一代账号。[账号标识与生命周期][v2] · [管理订阅][sub]
+3. **验单与确认。** 服务端按配置里的 package 调 `purchases.subscriptionsv2.get`，核对准入方案、行项、支付状态、到期、测试属性及 `obfuscatedExternalAccountId` 对应的原付款空间。事务中幂等绑定购买链、发放本端权益、写确认待办。提交后仅由服务端调用 `purchases.subscriptions.acknowledge` 确认需确认的新购买，读取 `acknowledgementState` 处理超时重试。普通续费复用已确认购买。自动续订首次购买的三天期限从成功购买起算。测试交易窗口更短。App 不再抢先确认 Android 交易，iOS 的 `completePurchase` 流程照常。正式扣款金额走独立订单查询，取价失败不阻断已验证权益与确认。[订阅生命周期][life] · [购买资源][v2]
+4. **恢复与归属。** Profile 提供 Restore。已登录用户可从账号详情页进入 Google Play 管理订阅。使用订阅过的 Play 账号，在游客或邮箱登录状态下都可以恢复。App 查询本安装当前持有的购买，服务端核实后授权当前会话。原订单继续归属原付款空间。无匹配结果时提示检查 Play 账号。外部重新订阅、RTDN 先到或缺少混淆账号时，优先核对经 Google 返回的关联证据和既有绑定。端外到期后重新订阅应在确认前读取 `outOfAppPurchaseContext.expiredPurchaseToken` 和 `expiredExternalAccountIdentifiers`。临时缺证进入待认领队列并在确认时限前告警。若服务端最终判定本笔新购买无法履约，经核实确属该包和本笔交易后，按 Google 的拒绝履约规则立即全额退款并撤销，记录结果。第一个实现版本可将此动作交由具权限运营人员在 Play Console 处理，并由服务端重新查询、留痕。旧 verify 接口继续检查购买归属，新版会话恢复另需与当前购买清单绑定的 Play Integrity 证明。切换账号清空本地权益和购买队列的展示上下文。删号不能代用户取消商店续订，删除流程先给管理入口（对应 package 和 subscriptionId 的 Play 订阅管理深链，必要时回到订阅中心），允许继续删号，禁止旧 token 自动授权给新一代账号。[账号标识与生命周期][v2] · [管理订阅][sub]
 
 | 商店事实 | Android 访问 | App 和后台分别显示什么 |
 |---|---|---|
@@ -62,7 +62,8 @@
 | 建议接口或数据边界 | 输入、输出和归属 |
 |---|---|
 | `GET /google-play/catalog?placement=page\|modal` | 返回本环境的配置版本、展示候选和长期支持标识。客户端将商店返回值作为最终可购买集合。目录故障、未配置、策略不适用于本用户分别表达。下架展示与历史恢复独立。 |
-| `GET /entitlements/google/play` | 认证 Android 会话返回 `access_policy`、可购买标志、当前权益、到期、续订和同步状态。已登录且可购买时给混淆账号标识。业务能力在服务端按相同可信 owner 和策略检查。 |
+| `GET /entitlements/google/play` | 认证 Android 会话返回 `access_policy`、可购买标志、当前权益、到期、续订和同步状态。已登录且可购买时给混淆账号标识。业务能力在服务端按同一会话权益和商业策略检查。 |
+| `POST /entitlements/google/play` | 新版 Android 将当前完整购买清单同步到会话，空清单收回 Premium。非空清单需要与会话和清单绑定的安装证明及 Publisher 验单。[接口与兼容说明](../03-data-api/google-play.md#当前-play-购买与会话权益) |
 | `POST /entitlements/google/verify` | Android 会话、`Idempotency-Key`、购买 token。购买与恢复共用验证管线。返回已开通、待付款、待同步或归属冲突。相同请求重放给原结果，异 payload、跨账号、iOS session、错包与未准入方案明确拒绝。客户端提交的金额/UID 不入账。 |
 | `POST /google-play/notifications` | Pub/Sub 包装消息，使用推送身份的 OIDC JWT，校验 Google 签名、颁发方、audience、有效期、配置的服务账号 email 与 `email_verified`，并核对 push subscription 和 package。数据入库才给成功响应。有效重复返回成功，临时写库失败可重投，未知业务类型持久化隔离以便排查。[推送身份][oidc] |
 | Admin | 新增 `/admin/google-play/orders` 及 `options/export`，`/admin/google-play/notifications`（列表、脱敏详情、受控重试），`/admin/google-play/products`（读目录、审批）及 `/admin/google-play/configs`（草稿、保存、启停）。历史 Apple `/admin/billing/transactions`、`/admin/apple-notifications` 和订阅配置继续走原路径。 |

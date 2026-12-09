@@ -1,6 +1,8 @@
 # 查询、缓存与列表性能
 
-更新日期：2026-11-04（Asia/Shanghai）。本文所述 API／Admin 与 `0016/0017` 已随 `main@94417983` 发布生产，见[生产发布记录](../05-delivery/VERIFICATION.md#prod-business-release-20261104)；Flutter 客户端增量、真实流量性能与真机体验仍按各节证据边界判断。
+更新日期：2026-11-04（Asia/Shanghai）。2026-10-30 的查询、缓存、索引与日志热修已随 `dev@c5908c32` 发布 Linux dev，见[性能发布记录](../05-delivery/VERIFICATION.md#dev-performance-release-20261030)。2026-11-02 收藏 API 与后台增量已随 `dev@fe5e319f` 配套发布 Linux dev，见[本次发布记录](../05-delivery/VERIFICATION.md#dev-ux-loading-release-20261102)；客户端加载与扫描体验优化已合入 dev，当时没有发布 Flutter 制品。dev 的单次计划与冷／热烟测不代表真实流量 P50/P95 或 prod 验收通过。
+
+下述 2026-11-03 增量的 API／Admin 已随 `dev@399f4066` 发布 Linux dev，见[发布记录](../05-delivery/VERIFICATION.md#dev-owner-assets-release-20261103)；该次未发布 Flutter 制品，也未完成真实账号流量、真机或 P50/P95 验收。本文所述 API／Admin 与 `0016/0017` 后续已随 `main@94417983` 发布生产，见[生产发布记录](../05-delivery/VERIFICATION.md#prod-business-release-20261104)；Flutter 客户端增量、真实流量性能与真机体验仍按各节证据边界判断。
 
 ## 账号隔离与大收藏读取（2026-11-03）
 
@@ -67,4 +69,4 @@ Search 首屏数据改为 Cards 就绪先显示，Sets 保留独立加载／失�
 - Admin 列表和详情通过现有 TanStack Query 共享同一 token/path 的在途请求与 Blob。最后一个使用者卸载后不保留缓存，未完成请求可取消；各组件分别创建和撤销自己的 Object URL。继续使用 Bearer 鉴权、401 会话过期通知及 `private, no-store`，没有浏览器持久缓存或公共图片缓存。
 - 图片复用减少列表已加载原图后打开详情的重复请求；列表首次加载仍下载原图。生成专用缩略图需要真实图片大小与网络基准，未在本次引入新的图片处理服务、存储格式或回填任务。
 
-Cards 数据库优化见 [Cards 与 Sets 排序及索引](../03-data-api/cards-search-order.md#postgresql-0017-可见卡牌数值排序索引)。本地测试和未验边界见 [验证记录](../05-delivery/VERIFICATION.md)。
+Cards 数据库优化见 [Cards 与 Sets 排序及索引](../03-data-api/cards-search-order.md#postgresql-0017-可见卡牌数值排序索引)。dev 发布证据、本地测试和未验边界见 [验证记录](../05-delivery/VERIFICATION.md#dev-performance-release-20261030)。

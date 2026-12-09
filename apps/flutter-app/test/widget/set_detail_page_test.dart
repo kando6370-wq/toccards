@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kando_app/app/theme.dart';
 import 'package:kando_app/features/auth/auth_controller.dart';
 import 'package:kando_app/features/auth/auth_models.dart';
 import 'package:kando_app/features/card_detail/card_detail_controller.dart';
@@ -18,12 +19,15 @@ import 'package:kando_app/shared/portfolio/pending_collection.dart';
 import 'package:kando_app/shared/portfolio/portfolio_api_client.dart';
 import 'package:kando_app/shared/ui/toast.dart';
 
+import '../support/load_inter_fonts.dart';
 import '../support/mock_search_repository.dart';
 import '../support/in_memory_auth_storage.dart';
 import '../support/local_placeholder_auth_repository.dart';
 import '../support/mock_card_detail_repository.dart';
 
 void main() {
+  setUpAll(loadKandoLayoutFonts);
+
   testWidgets(
     'set cards show the Cards result details because users need the same collection context from either entry point',
     (tester) async {
@@ -110,6 +114,49 @@ void main() {
       expect(find.byKey(const Key('search-wishlist-featured')), findsNothing);
       expect(find.text('2 cards waiting for details'), findsOneWidget);
     },
+  );
+
+  testWidgets(
+    'Android set cards keep quick collect and pending review reachable on a compact screen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.padding = const FakeViewPadding(top: 24, bottom: 48);
+      tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 48);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            setCatalogApiClientProvider.overrideWithValue(
+              const _PresentationSetCatalogApi(),
+            ),
+            searchRepositoryProvider.overrideWithValue(
+              const MockSearchRepository(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildKandoTheme(),
+            home: const SetDetailPage(
+              setId: 'base-set-id',
+              game: 'Pokemon',
+              setName: 'Base Set',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final collect = find.byKey(const Key('search-collect-featured'));
+      await tester.ensureVisible(collect);
+      await tester.tap(collect);
+      await tester.pumpAndSettle();
+      final notice = find.byKey(const Key('pending-collection-notice'));
+      expect(notice.hitTestable(), findsOneWidget);
+      expect(tester.getRect(notice).bottom, lessThanOrEqualTo(568 - 48));
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(

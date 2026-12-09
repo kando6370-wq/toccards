@@ -1,4 +1,4 @@
-# Linux dev Apple callback origin isolation
+# Linux dev callback origin isolation
 
 The public `111.10.170.43:8089` NAT still targets `192.168.50.201:8080`.
 On the Linux host, `toccards-callback-redirect.service` installs a separate IPv4
@@ -7,13 +7,15 @@ connections to `192.168.50.201:8080` arriving on `ens160` from outside the
 RFC1918 private ranges are redirected to port 8081. Private clients continue
 to reach the existing Web/Admin/API on 8080 without any Compose changes.
 
-`toccards-callback-gateway.service` runs `callback-gateway.mjs` on 8081. It
-accepts only the exact `POST /api/v1/apple/notifications/v2/sandbox` path,
-limits the body to 200,000 bytes, strips caller credentials and forwards to
-`http://127.0.0.1:8080`. It does not validate Apple signatures or store
-notifications; the existing Linux API does both. Other paths return 404 and
-other methods return 405. The origin hop remains HTTP; Cloudflare's HTTPS
-edge does not encrypt this leg.
+`toccards-callback-gateway.service` runs `callback-gateway.mjs` on 8081. The
+public HTTP mapping accepts only `POST /api/v1/apple/notifications/v2/sandbox`
+and strips all caller credentials. kd201 now pulls Google Play notifications directly from Pub/Sub. The historical push route accepts only
+`POST /api/v1/google-play/notifications` from the IPv4 loopback peer `127.0.0.1`.
+The earlier push configuration routed a dedicated HTTPS origin through a host connector to
+`http://127.0.0.1:8081`, with that exact path and a 404 fallback. The gateway
+passes only the Bearer credential and original body to `http://127.0.0.1:8080`.
+The Linux API authenticates and persists both kinds of notifications. The body
+limit is 200,000 bytes. See the [dev RTDN setup](../../../docs/releases/v1.1.5/03-data-api/google-play.md#dev-实时通知接入与验收).
 
 The first installation on kd201 copies the gateway to
 `/home/user/apps/toccards-test/shared/callback-gateway.mjs`, the two unit
@@ -31,7 +33,8 @@ external and private checks:
 
 - From a genuine public source, `/`, `/api/v1/health` and Admin paths return
   404 even if the `Host` header claims `192.168.50.201:8080`. The exact
-  callback GET returns 405 and an empty JSON POST reaches Linux as 400.
+  Apple callback GET returns 405 and an empty JSON POST reaches Linux as 400.
+  The Google Play path on this public HTTP mapping returns 404.
 - From the private network, `http://192.168.50.201:8080/` and `/api/v1/health`
   continue to return the Admin page and 200 respectively.
 - Through `https://dev-callback.tcgcard.fun`, the callback still reaches

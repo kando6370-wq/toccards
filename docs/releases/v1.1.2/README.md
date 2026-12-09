@@ -17,15 +17,17 @@ App 向后兼容规则只维护以下两份；涉及 App API、共享业务数�
 
 现有源码回归只覆盖部分场景，正式旧包／真机与完整兼容验收仍未完成；文档整理不等于业务整改、V2 实现或发布验收通过。开发与文档修改完成后，只运行受影响范围验证，实际结果集中补入 AI 执行版。
 
-2026-10-21 本地修复收藏编辑重复项错误：`PATCH /api/v1/portfolio/items/:item_id` 在编辑结果与同一收藏夹内另一条完整收藏身份重复时，复用既有 `409 DUPLICATE_COLLECTION_ITEM`，并将 PostgreSQL 唯一约束并发冲突转换为同一响应；请求字段、成功响应和数据库结构不变。该修复后续已随 `main@557166b` 的生产 Worker 发布；本版本记录未独立使用真实账号重放该冲突，原本地验证边界见[收藏编辑重复项修复](05-delivery/VERIFICATION.md#collection-item-edit-duplicate)。
+2026-10-21 本地修复收藏编辑重复项错误：`PATCH /api/v1/portfolio/items/:item_id` 在编辑结果与同一收藏夹内另一条完整收藏身份重复时，复用既有 `409 DUPLICATE_COLLECTION_ITEM`，并将 PostgreSQL 唯一约束并发冲突转换为同一响应；请求字段、成功响应和数据库结构不变。2026-10-22 已随干净的 `dev@b0b6496` 部署 Linux dev，后续又随 `main@557166b` 的生产 Worker 发布；本版本记录未独立使用真实账号重放该冲突。本地根因与回归见[收藏编辑重复项修复](05-delivery/VERIFICATION.md#collection-item-edit-duplicate)，dev 部署证据见[本次 dev 验收](05-delivery/VERIFICATION.md#linux-dev-redeploy-b0b6496)。
 
 ## App 1.0.6 订阅配置（服务端与 Admin 页面）
 
 2026-10-26 生产收尾：App Store 已上架 `1.0.6`，生产 iOS 版本门禁为建议／最低 `1.0.6` 且强制更新；动态注册表现包含 Weekly／Yearly／Lifetime／Weekly Trial／Monthly 五项商品，其中 `CardAi.monthly` 使用 `card_monthly`。Page／Modal 仍未启用并返回 `data:null`。用户确认相关购买、权益、通知、收入及 Restore 已在实机测试且目前无问题；Agent 未独立重放原始交易或平台记录。此前迁移前手工备份已由用户确认删除，未独立回读，详见[生产收尾记录](05-delivery/VERIFICATION.md#prod-app-1-0-6-monthly-admission-20261026)。
 
-2026-10-21 本地增量：动态准入中标记为试用商品的 SKU，其首笔 Apple 通知确认正金额续费生成 `trial_conversion`（试用转付费），后续续费仍为 `renewal`；PostgreSQL `0015_trial_conversion_status.sql` 回填同口径历史订单，不新增 schema。该检查点当时尚未执行远程 migration 或部署，见[服务端合同](03-data-api/subscription-display-config.md#trial-conversion-order-status)、[后台口径](04-admin/admin.md#trial-conversion-order-status)和[本地验证](05-delivery/VERIFICATION.md#trial-conversion-order-status)。
+2026-10-22，“只展示周均价”的 API／Admin 增量已随 `dev@b0b6496` 发布 Linux dev，现有生效配置保持不变；本轮未发布 Flutter 制品或验收真实管理员保存／启用与真机展示，见[本次 dev 验收](05-delivery/VERIFICATION.md#linux-dev-redeploy-b0b6496)。
 
-2026-10-16 本地增量：新增超级管理员逐商品审批，dev/prod 与 Bundle 隔离；运行期白名单与 Flutter 长期商品集合可接收已批准 SKU，无需逐商品改代码。复用 PostgreSQL 现有表，无新 migration。该检查点当时尚未发布此增量，具体行为见[动态准入合同](03-data-api/subscription-display-config.md)、[后台操作](04-admin/admin.md)和[客户端注册](01-flows/subscription-display.md)，验证见[记录](05-delivery/VERIFICATION.md#subscription-dynamic-admission)。
+2026-10-21 源码与 dev 发布：动态准入中标记为试用商品的 SKU，其首笔 Apple 通知确认正金额续费生成 `trial_conversion`（试用转付费），后续续费仍为 `renewal`；PostgreSQL `0015_trial_conversion_status.sql` 回填同口径历史订单，不新增 schema。已按用户授权在 Linux dev 发布 `51323e7` 并应用 0015（实际 `UPDATE 0`、ledger 16 项）；2026-10-23 prod 亦原子登记 0015（实际 `UPDATE 0`），并随 `main@557166b` 发布业务代码。真实通知与外部平台证据边界见上述生产收尾记录；本地和 dev 验证分别见[本地记录](05-delivery/VERIFICATION.md#trial-conversion-order-status)与[dev 验收](05-delivery/VERIFICATION.md#trial-conversion-dev-release-51323e7)。
+
+2026-10-16 动态商品准入：超级管理员逐商品审批，dev/prod 与 Bundle 隔离；运行期白名单与 Flutter 长期商品集合可接收已批准 SKU，无需逐商品改代码。复用 PostgreSQL 现有表，无新 migration。API／Admin 已随干净的 `dev@06f420a` 发布并完成运行产物／数据库／HTTP 核对；后续生产发布与最终商品准入状态以上述 2026-10-26 收尾记录为准。行为见[动态准入合同](03-data-api/subscription-display-config.md)、[后台操作](04-admin/admin.md)和[客户端注册](01-flows/subscription-display.md)，证据见[本地验证](05-delivery/VERIFICATION.md#subscription-dynamic-admission)与[dev 发布验收](05-delivery/VERIFICATION.md#subscription-dynamic-dev-release)。
 
 2026-10-19 本地增量：订阅商品卡片可独立配置隐藏价格，关联试用 SKU 的价格方式在展示名称上方编辑；新旧客户端的可见边界及本地测试结果见[价格展示验证](05-delivery/VERIFICATION.md#subscription-price-visibility)。该检查点当时尚未部署或做本轮真机复测。
 
@@ -44,9 +46,9 @@ App 向后兼容规则只维护以下两份；涉及 App API、共享业务数�
 
 服务端第一阶段源码与接口合同见 [订阅展示配置与商品准入](03-data-api/subscription-display-config.md)，包括目录、配置 API、PostgreSQL 迁移及幂等；Admin 页面见 [后台文档](04-admin/admin.md)，Flutter 消费见 [客户端流程](01-flows/subscription-display.md)。2026-10-23 已发布生产服务端与双 Admin，2026-10-26 App 1.0.6 已上架且 Weekly Trial／Monthly 均完成生产动态准入；用户确认实机交易链路目前无问题，Agent 独立证据范围见[生产收尾记录](05-delivery/VERIFICATION.md#prod-app-1-0-6-monthly-admission-20261026)。Page／Modal 仍未启用，App 使用本地兜底；完整旧包／真机兼容矩阵仍按兼容文档保留边界。
 
-以下为初次联调历史记录，后续 dev 发布及五项商品准入见[2026-10-15 补证](05-delivery/VERIFICATION.md#dev-subscription-product-onboarding)，本次动态准入增量仍未发布。
+以下为初次联调及首次发布的历史记录，后续五项商品准入以 [2026-10-15 17:59 补证](05-delivery/VERIFICATION.md#dev-subscription-product-onboarding)为准。
 
-Linux dev 初次[服务器只读补验](05-delivery/VERIFICATION.md#subscription-config-dev-server)记录 0014 未执行、7 项新配置缺失；[扫描基线定位与候选整合](05-delivery/VERIFICATION.md#subscription-config-baseline-resolution)进一步确认运行包是 pHash／OCR，当前订阅候选是 512 维向量，两者各有正常响应的配套服务。候选已移植 dev 图片预览修复；用户已确认本次采用 512 维向量方案，pHash／OCR 是另一位同事的独立测试，见[方案确认](05-delivery/VERIFICATION.md#subscription-config-vector-decision)。本任务尚未切换服务器；原 APPLE_IAP 的 401 证据保留，新提供的[目录团队 Key 已通过真实读取](05-delivery/VERIFICATION.md#subscription-config-apple-catalog-live)，确认测试 App 6790245922／组 22251901 和指定范围内 6 个商品。用户调整后，[cardx.week → weekly.trial 同等级关联已只读复验通过](05-delivery/VERIFICATION.md#subscription-config-trial-level-recheck)。[dev 目录六项配置已落地并加载到运行容器](05-delivery/VERIFICATION.md#subscription-config-dev-catalog-env)，持久配置的真实目录读取通过；没有切换业务 release 或扫描方案，0014、商品展示准入、正式兜底与真机联调仍待完成。
+Linux dev 初次[服务器只读补验](05-delivery/VERIFICATION.md#subscription-config-dev-server)记录 0014 未执行、7 项新配置缺失；[扫描基线定位与候选整合](05-delivery/VERIFICATION.md#subscription-config-baseline-resolution)进一步确认运行包是 pHash／OCR，当前订阅候选是 512 维向量，两者各有正常响应的配套服务。候选已移植 dev 图片预览修复；用户已确认本次采用 512 维向量方案，pHash／OCR 是另一位同事的独立测试，见[方案确认](05-delivery/VERIFICATION.md#subscription-config-vector-decision)。上述为切换前检查点；原 APPLE_IAP 的 401 证据保留，新提供的[目录团队 Key 已通过真实读取](05-delivery/VERIFICATION.md#subscription-config-apple-catalog-live)，确认测试 App 6790245922／组 22251901 和指定范围内 6 个商品。用户调整后，[cardx.week → weekly.trial 同等级关联已只读复验通过](05-delivery/VERIFICATION.md#subscription-config-trial-level-recheck)。[dev 目录六项配置已落地并加载到运行容器](05-delivery/VERIFICATION.md#subscription-config-dev-catalog-env)，持久配置的真实目录读取通过。随后已完成 [0014、API／Admin 与 512 维向量配套发布](05-delivery/VERIFICATION.md#subscription-config-dev-release)；该首次发布检查点尚无生效配置，商品展示准入当时仍待完成。后续五项商品准入见上方补证，正式兜底与真机联调仍待完成。
 
 原型的已有本地验证及未验边界见 [实际验证记录](05-delivery/VERIFICATION.md#subscription-config-prototype)。原始输入归档后不随实现回写；实现后的接口和行为按本版本业务分类维护，App 兼容实际补证仍合入现有 AI 执行版。
 
