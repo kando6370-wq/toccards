@@ -87,7 +87,11 @@ Flutter 全量 1,516 项和静态分析通过。自动化覆盖离线会员、�
 - Node 22.23.4：Google Play、认证、Apple 权益、扫描与收藏接口的 Vitest 测试通过 37 个文件、381 项。最后调整权益查询后，重跑 `pnpm --filter @kando/workers-api exec vitest run src/google-play/subscriptions.postgres.test.ts src/entitlements/platform-access.test.ts --maxWorkers=1` 通过 23 项。PostgreSQL 集成用例经过真实的邮箱登录、退出和 Performance 路由，商店与安装证明使用测试响应。
 - `pnpm lint`、`pnpm type-check`、Linux API 打包与生产 Worker dry-run 通过。代码复核确认旧 verify、iOS 验单和订单归属保持原契约，空清单与迟到验单的竞争由会话版本处理。
 
-本轮为本地验证，ADB 设备列表为空。下一步由移动端 QA 在 Play 内测包上用两个实际结算账号验收游客购买、邮箱登录、退出、切到无订阅账号及切回。dev、prod 数据库迁移和商店发版均待执行。
+移动端 QA 需在 Play 内测包上用两个实际结算账号验收游客购买、登录已有邮箱、退出、切到无订阅账号及切回。开发时 ADB 设备列表为空。
+
+2026-12-09，功能分支快进合入 `dev@63871971`。kd201 watcher 发布 `branch-dev-63871971e7a7-20261209135402`。当前运行清单和 `last-deployed-sha` 均指向该提交。独立回读 dev PostgreSQL 确认迁移共 26 项，最新为 `0025_google_play_session_inventory.sql`，新表已存在。API health、后台首页和 10 个静态资源返回 200，新权益接口拒绝未登录请求（401）。beta 新售已启用，最低可信构建号为 231。
+
+从同一干净提交构建了 `com.kando.kandoApp.beta` 的 `1.0.8+237`。AAB 的 SHA-256 为 `56a3b737b7d7b29548d9ff76d6489f68b9cc218c9bf4aac3467762416f0045b6`。已核对 beta 上传证书、Billing 9.1.0、三个 ABI 的 kd201 地址和 Play Integrity 项目号、20 个 64 位原生库的 16 KB 对齐。54 项订阅与认证专项测试通过。签名包和 R8 mapping 已归档，Play Console 连接在上传前被重置，内部测试轨道待提交。
 
 ## 商店联调条件
 
