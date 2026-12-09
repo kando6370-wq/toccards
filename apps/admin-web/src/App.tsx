@@ -876,7 +876,7 @@ type PlayNotificationDetail = PlayNotificationRow & {
   scope: string; redacted_payload: Record<string, unknown> | null; purchase_state: string | null; latest_order_id: string | null;
 };
 
-const DEFAULT_PLAY_NOTICE_FILTERS = { store_kind: "live" };
+const DEFAULT_PLAY_NOTICE_FILTERS = { store_kind: DEFAULT_BILLING_ENVIRONMENT === "Production" ? "live" : "test" };
 
 function PlayNotificationsPage({ session }: { session: AdminSession }) {
   const [page, setPage] = useState(1);
@@ -929,7 +929,7 @@ function PlayNotificationsPage({ session }: { session: AdminSession }) {
     { title: "消息类别", width: 140, render: (_, row) => <Tag color="cyan">{noticeEvent(row).family}</Tag> },
     { title: "通知类型", width: 240, ellipsis: true, render: (_, row) => noticeEvent(row).code },
     { title: "状态名称", width: 180, render: (_, row) => noticeEvent(row).name },
-    { title: "SKU", dataIndex: "sku", width: 150, ellipsis: true, render: displayValue },
+    { title: "SKU", dataIndex: "sku", width: 250, render: displayValue },
     { title: "环境", width: 100, render: (_, row) => storeLabel(row) },
     { title: "创建时间（UTC+0）", dataIndex: "received_at", width: 180, render: formatUtcTime },
     { title: "操作", width: 96, render: (_, row) => <Button type="link" onClick={() => {setReason(""); setSelected({topic:row.topic, message_id:row.message_id});}}>查看详情</Button> },
@@ -954,7 +954,7 @@ function PlayNotificationsPage({ session }: { session: AdminSession }) {
     </form>
     <section className="scans-table-panel"><div className="billing-table-actions"><Title level={4}>谷歌通知消息列表</Title>
       <Space wrap>{data && <><Tag>{environment === "production" ? "生产环境（prod）" : "开发环境（dev）"}</Tag><Text>{packageName}</Text><Text type="secondary">截至 {formatUtcTime(data.as_of)} UTC</Text></>}<Button onClick={refresh} loading={loading || options.loading}>刷新</Button></Space></div>
-      <Table rowKey={row => JSON.stringify([row.topic,row.message_id])} columns={columns} dataSource={data?.rows ?? []} loading={loading} locale={{emptyText:"暂无符合条件的通知消息"}} pagination={false} scroll={{x:1670}} />
+      <Table rowKey={row => JSON.stringify([row.topic,row.message_id])} columns={columns} dataSource={data?.rows ?? []} loading={loading} locale={{emptyText:"暂无符合条件的通知消息"}} pagination={false} scroll={{x:1770}} />
       <div className="scans-pagination"><Text>{rangeSummaryPage(page, 20, total)}</Text><Pagination disabled={loading} current={page} total={total} pageSize={20} showSizeChanger={false} onChange={setPage} /></div>
     </section>
     <Drawer className="notification-detail-drawer" rootClassName="notification-detail-drawer-root" title="谷歌通知消息详情" width="55%" open={!!selected} onClose={() => {if (!retrying) setSelected(null);}}>

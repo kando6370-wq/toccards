@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
+import { playEventOptions, playNotificationFamilies, playProcessingStates, playStoreKinds } from "../src/google-play-notification-status.ts";
 
 const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
 const file = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX);
@@ -10,11 +11,14 @@ const functionSource = (name) => {
   assert.ok(node, `${name} must exist`);
   return node.getText(file);
 };
-const compiled = ts.transpileModule(`${functionSource("queryPath")}\n${functionSource("AppleNotificationsPage")}`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-}).outputText;
+const defaults = file.statements.filter(statement => ts.isVariableStatement(statement) && statement.declarationList.declarations.some(
+  declaration => ["DEFAULT_BILLING_ENVIRONMENT", "DEFAULT_PLAY_NOTICE_FILTERS"].includes(declaration.name.getText(file)),
+)).map(statement => statement.getText(file)).join("\n");
 
-function notificationPageHarness() {
+function notificationPageHarness(page = "AppleNotificationsPage", mode = "development") {
+  const compiled = ts.transpileModule(`${defaults.replace("import.meta.env.MODE", JSON.stringify(mode))}\n${functionSource("queryPath")}\n${functionSource(page)}`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
   const state = [];
   let stateIndex = 0;
   let listPath = "";
@@ -23,7 +27,8 @@ function notificationPageHarness() {
   const reloads = { list: 0, options: 0 };
   const component = (name) => name;
   const deps = {
-    DEFAULT_BILLING_ENVIRONMENT: "Sandbox",
+    API_BASE: "/api/v1/admin", ORDER_DATE_FORMAT: "YYYY-MM-DD HH:mm:ss", useQuery: () => ({}), displayValue: value => value,
+    playEventOptions, playNotificationFamilies, playProcessingStates, playStoreKinds,
     billingEnvironmentOptions: [{ value: "Production", label: "正式" }, { value: "Sandbox", label: "测试" }],
     useState(initial) {
       const index = stateIndex++;
@@ -34,7 +39,7 @@ function notificationPageHarness() {
     useMemo: (make) => make(),
     useEffect: () => {},
     useAdminData(path) {
-      if (path === "/apple-notifications/options") {
+      if (path.endsWith("/options")) {
         optionPath = path;
         return {
           data: { items: [{ notification_type: "DID_RENEW", subtype: null }], skus: ["CardAi.monthly", "CardAi.yearly"] },
@@ -63,13 +68,13 @@ function notificationPageHarness() {
     Space: component("Space"), Spin: component("Spin"), Table: component("Table"),
     Tag: component("Tag"), Text: component("Text"), Title: component("Title"),
   };
-  const AppleNotificationsPage = new Function("require", "exports", "deps", `const { ${Object.keys(deps).join(", ")} } = deps;\n${compiled}\nreturn AppleNotificationsPage;`)(
+  const Page = new Function("require", "exports", "deps", `const { ${Object.keys(deps).join(", ")} } = deps;\n${compiled}\nreturn ${page};`)(
     (id) => {
       if (id === "react/jsx-runtime") return { Fragment: "Fragment", jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
       throw new Error(`Unexpected dependency: ${id}`);
     }, {}, deps);
   return {
-    render() { stateIndex = 0; return AppleNotificationsPage({ session: { accessToken: "test-only" } }); },
+    render() { stateIndex = 0; return Page({ session: { accessToken: "test-only" } }); },
     get path() { return new URL(listPath, "http://localhost"); },
     get optionPath() { return optionPath; },
     get reloads() { return { ...reloads }; },
@@ -82,6 +87,26 @@ function find(tree, type, predicate = () => true) {
   if (!tree || typeof tree !== "object") return undefined;
   if (tree.type === type && predicate(tree.props)) return tree;
   return find(tree.props?.children, type, predicate);
+}
+
+for (const [mode, expected] of [["development", "test"], ["linux", "test"], ["production", "live"]]) {
+  test(`Play notifications in ${mode} query the default purchase kind on entry and reset, and can show all kinds`, () => {
+    const harness = notificationPageHarness("PlayNotificationsPage", mode);
+    let view = harness.render();
+    const environment = () => find(view, "Select", props => props["aria-label"] === "环境").props;
+    assert.equal(environment().value, expected);
+    assert.equal(harness.path.searchParams.get("store_kind"), expected);
+
+    environment().onChange(undefined);
+    view = harness.render();
+    find(view, "form").props.onSubmit({ preventDefault() {} });
+    view = harness.render();
+    assert.equal(harness.path.searchParams.has("store_kind"), false);
+    find(view, "Button", props => props.children === "重置").props.onClick();
+    view = harness.render();
+    assert.equal(environment().value, expected);
+    assert.equal(harness.path.searchParams.get("store_kind"), expected);
+  });
 }
 
 test("Apple notification SKU choices can filter records outside the current page without losing other filters", () => {

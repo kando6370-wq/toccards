@@ -61,8 +61,22 @@ async function orders(c: Context<AdminBindings>, exporting: boolean) {
 playAdmin.get("/orders",c=>orders(c,false));
 playAdmin.get("/orders/export",c=>orders(c,true));
 const notificationSource = `FROM google_play_inbox i LEFT JOIN google_play_purchase p
-  ON p.scope=i.scope AND p.token_hash=i.token_hash`;
-const notificationSku = "COALESCE(i.redacted_payload #>> '{oneTimeProductNotification,sku}', i.redacted_payload #>> '{subscriptionNotification,subscriptionId}', p.product_id)";
+  ON p.scope=i.scope AND p.token_hash=i.token_hash
+  LEFT JOIN google_play_order o ON o.scope=i.scope AND o.store_kind=p.store_kind
+    AND o.order_id=i.order_id AND o.token_hash=i.token_hash
+  LEFT JOIN (
+    SELECT DISTINCT history.scope,history.token_hash FROM google_play_order history
+    JOIN google_play_purchase verified ON verified.scope=history.scope AND verified.token_hash=history.token_hash
+      AND verified.store_kind=history.store_kind
+    WHERE history.product_id=verified.product_id AND history.base_plan_id<>verified.base_plan_id
+  ) changed_plan ON i.order_id IS NULL AND changed_plan.scope=i.scope AND changed_plan.token_hash=i.token_hash
+  CROSS JOIN LATERAL (SELECT COALESCE(NULLIF(i.redacted_payload #>> '{oneTimeProductNotification,sku}', ''),
+    NULLIF(i.redacted_payload #>> '{subscriptionNotification,subscriptionId}', ''), NULLIF(o.product_id, ''), NULLIF(p.product_id, '')) AS product_id) item`;
+const notificationSku = `NULLIF(CONCAT_WS(' / ', item.product_id, NULLIF(CASE
+  WHEN split_part(i.kind, ':', 1)='one_time' THEN NULL
+  WHEN o.product_id=item.product_id AND o.base_plan_id IS NOT NULL THEN o.base_plan_id
+  WHEN p.product_id=item.product_id AND changed_plan.token_hash IS NULL AND (i.order_id IS NULL OR i.order_id=p.latest_order_id) THEN p.base_plan_id
+  END, '')), '')`;
 const notificationEventKind = `CASE WHEN i.kind='refund_review' THEN
   CASE WHEN i.redacted_payload #>> '{pendingRefundReviewNotification,refundReason}' = '7' THEN 'refund_review:7'
     ELSE 'refund_review:unverified' END ELSE i.kind END`;
@@ -79,9 +93,13 @@ playAdmin.get("/notifications", async c => {
   const scope = scopeOf(c), filters = c.req.query(), db = c.env.DB;
   const clauses = ["i.scope=?"], args: unknown[] = [scope];
   for (const [key, column] of Object.entries({message_id:"i.message_id", family:"split_part(i.kind, ':', 1)",
-    state:"i.state", event_kind:filters.event_kind === "refund_review" ? "i.kind" : notificationEventKind, chain:"left(p.chain_id,12)", uid:"p.owner_id", sku:notificationSku,
+    state:"i.state", event_kind:filters.event_kind === "refund_review" ? "i.kind" : notificationEventKind, chain:"left(p.chain_id,12)", uid:"p.owner_id",
     original_order_id:notificationOriginalOrder, store_kind:"CASE WHEN i.kind='test' THEN 'probe' ELSE COALESCE(p.store_kind,'unknown') END"})) {
     if (filters[key]) { clauses.push(`${column}=?`); args.push(filters[key]); }
+  }
+  if (filters.sku) {
+    clauses.push(`? IN (item.product_id, ${notificationSku})`);
+    args.push(filters.sku);
   }
   if (filters.kind) {
     // Existing clients use 'voided' for all voids, including entries recorded before refund types were retained.
@@ -111,7 +129,8 @@ playAdmin.get("/notifications/options", async c => {
   const scope = scopeOf(c), db = c.env.DB;
   const [kinds, skus] = await Promise.all([
     db.prepare(`SELECT DISTINCT ${notificationEventKind} AS kind FROM google_play_inbox i WHERE i.scope=? ORDER BY kind`).bind(scope).all<{kind:string}>(),
-    db.prepare(`SELECT DISTINCT ${notificationSku} AS sku ${notificationSource} WHERE i.scope=? AND ${notificationSku} IS NOT NULL ORDER BY sku`)
+    db.prepare(`SELECT DISTINCT choice.sku ${notificationSource}
+      CROSS JOIN LATERAL (VALUES (item.product_id), (${notificationSku})) choice(sku) WHERE i.scope=? AND choice.sku IS NOT NULL ORDER BY choice.sku`)
       .bind(scope).all<{sku:string}>(),
   ]);
   return c.json(ok({kinds:kinds.results.map(r => r.kind), skus:skus.results.map(r => r.sku)}));
