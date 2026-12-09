@@ -91,7 +91,7 @@ Flutter 全量 1,516 项和静态分析通过。自动化覆盖离线会员、�
 
 2026-12-09，功能分支快进合入 `dev@63871971`。kd201 watcher 发布 `branch-dev-63871971e7a7-20261209135402`。当前运行清单和 `last-deployed-sha` 均指向该提交。独立回读 dev PostgreSQL 确认迁移共 26 项，最新为 `0025_google_play_session_inventory.sql`，新表已存在。API health、后台首页和 10 个静态资源返回 200，新权益接口拒绝未登录请求（401）。beta 新售已启用，最低可信构建号为 231。
 
-从同一干净提交构建了 `com.kando.kandoApp.beta` 的 `1.0.8+237`。AAB 的 SHA-256 为 `56a3b737b7d7b29548d9ff76d6489f68b9cc218c9bf4aac3467762416f0045b6`。已核对 beta 上传证书、Billing 9.1.0、三个 ABI 的 kd201 地址和 Play Integrity 项目号、20 个 64 位原生库的 16 KB 对齐。54 项订阅与认证专项测试通过。签名包和 R8 mapping 已归档，Play Console 连接在上传前被重置，内部测试轨道待提交。
+从同一干净提交构建了 `com.kando.kandoApp.beta` 的 `1.0.8+237`。AAB 的 SHA-256 为 `56a3b737b7d7b29548d9ff76d6489f68b9cc218c9bf4aac3467762416f0045b6`。已核对 beta 上传证书、Billing 9.1.0、三个 ABI 的 kd201 地址和 Play Integrity 项目号、20 个 64 位原生库的 16 KB 对齐。54 项订阅与认证专项测试通过。签名包和 R8 mapping 已归档。2026-12-09 14:11（北京时间），Google Play 将 `237 (1.0.8)` 发布到 `card dev` 内部测试轨道。刷新后轨道显示「有效」「已面向内部测试人员发布」。`Card AI Internal 20261110` 名单已选中，共 6 个账号。双 Play 账号切换权益仍待真机验收。[测试人员加入](https://play.google.com/apps/internaltest/4701638122655801385) · [Play Console 版本详情](https://play.google.com/console/u/0/developers/7335509243736440723/app/4974197878942584909/tracks/4701638122655801385/releases/9/details)
 
 ## 商店联调条件
 
