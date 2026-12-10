@@ -27,6 +27,7 @@ import '../../shared/ui/toast.dart';
 import '../collection/collection_controller.dart';
 import '../card_detail/card_detail_controller.dart';
 import '../home/home_controller.dart';
+import '../home/home_performance_controller.dart';
 import '../search/search_controller.dart';
 import '../subscription/scan_quota_controller.dart';
 import '../subscription/subscription_controller.dart';
@@ -2363,6 +2364,9 @@ class _ScanPageState extends ConsumerState<ScanPage>
   }
 
   void _refreshPortfolioSurfaces() {
+    if (Theme.of(context).platform == TargetPlatform.android) {
+      ref.invalidate(homePerformanceControllerProvider);
+    }
     unawaited(
       ref.read(homeControllerProvider.notifier).refreshPreservingContent(),
     );
@@ -4313,6 +4317,9 @@ class _ScanResultThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bytes = item.displayImageBytes;
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final displayWidth = imageWidth ?? width;
+    final displayHeight = imageHeight ?? height;
     return ClipRRect(
       borderRadius: BorderRadius.circular(4),
       child: Container(
@@ -4326,10 +4333,17 @@ class _ScanResultThumbnail extends StatelessWidget {
                 width: 18,
                 height: 28,
               )
-            : Image.memory(
-                bytes,
-                width: imageWidth ?? width,
-                height: imageHeight ?? height,
+            : Image(
+                image: Theme.of(context).platform == TargetPlatform.android
+                    ? ResizeImage(
+                        MemoryImage(bytes),
+                        width: (displayWidth * pixelRatio).ceil(),
+                        height: (displayHeight * pixelRatio).ceil(),
+                        policy: ResizeImagePolicy.fit,
+                      )
+                    : MemoryImage(bytes),
+                width: displayWidth,
+                height: displayHeight,
                 fit: BoxFit.cover,
                 gaplessPlayback: true,
               ),
