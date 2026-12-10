@@ -634,6 +634,130 @@ void main() {
         ? '/subscription?presentation=sheet'
         : '/subscription';
     testWidgets(
+      'Android shows the configured trial even without its Play offer: sheet=$sheet',
+      (tester) async {
+        billing.offer = null;
+        server.editorConfig = {
+          'title': 'Premium',
+          'plans': [
+            {
+              'product_id': 'premium',
+              'base_plan_id': 'monthly',
+              'offer_id': '',
+              'label': 'Monthly',
+              'is_default': true,
+            },
+          ],
+          'display': {
+            ...displayDto(),
+            'page_type': sheet ? 'modal' : 'page',
+            'trial_enabled': true,
+            'trial_toggle_text': 'Enable free trial',
+            'skus': [
+              {
+                ...displayCopyDto(),
+                'product_id': 'premium/monthly/',
+                'product_type': 'subscription',
+                'price_mode': 'actual',
+                'is_default': true,
+                'billing_note_mode': 'custom',
+                'trial': {
+                  ...displayCopyDto(),
+                  'product_id': 'premium/monthly/trial',
+                  'name': 'Trial plan',
+                },
+              },
+              if (sheet)
+                {
+                  ...displayCopyDto(),
+                  'product_id': 'lifetime//buy',
+                  'product_type': 'non_consumable',
+                  'name': 'Lifetime',
+                  'price_mode': 'actual',
+                  'is_default': false,
+                },
+            ],
+          },
+        };
+        await openRoute(tester, location);
+        expect(
+          find.byKey(const Key('subscription-billing-custom-note')),
+          findsNothing,
+          reason:
+              'An intentionally empty operator note must leave no line above checkout.',
+        );
+        final toggle = find.byKey(const Key('subscription-trial-switch'));
+        await tester.ensureVisible(toggle);
+        expect(
+          tester.widget<InkWell>(toggle).onTap,
+          isNull,
+          reason:
+              'The published switch stays visible, but an unquoted trial cannot be bought.',
+        );
+        expect(
+          find.textContaining('Trial unavailable on Google Play'),
+          findsOneWidget,
+        );
+        expect(billing.launched, isNull);
+        if (sheet) {
+          final missing = find.byKey(
+            const Key('subscription-offline-product-lifetime//buy'),
+          );
+          await tester.ensureVisible(missing);
+          expect(tester.widget<InkWell>(missing).onTap, isNull);
+        }
+        final base =
+            (await billing.queryProductDetails({
+                  'premium',
+                })).productDetails.single
+                as GooglePlayProductDetails;
+        final baseOffer = base.productDetails.subscriptionOfferDetails!.single;
+        billing.storeOffers = [
+          baseOffer,
+          SubscriptionOfferDetailsWrapper(
+            basePlanId: 'monthly',
+            offerId: 'trial',
+            offerIdToken: 'trial-token',
+            offerTags: [],
+            pricingPhases: [
+              const PricingPhaseWrapper(
+                billingCycleCount: 0,
+                billingPeriod: 'P3D',
+                formattedPrice: 'Free',
+                priceAmountMicros: 0,
+                priceCurrencyCode: 'USD',
+                recurrenceMode: RecurrenceMode.nonRecurring,
+              ),
+              ...baseOffer.pricingPhases,
+            ],
+          ),
+        ];
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(find.text('Trial plan'), findsOneWidget);
+        expect(
+          find.byKey(const Key('subscription-billing-summary')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Free for 3 days'), findsOneWidget);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(find.text('Trial plan'), findsNothing);
+        expect(
+          find.byKey(const Key('subscription-billing-summary')),
+          findsNothing,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
       'Android paywall explains blocked checkout after SKU selection: sheet=$sheet',
       (tester) async {
         server.sales = false;
@@ -907,6 +1031,24 @@ void main() {
       server.legacyFree = true;
       await container.refresh(playPolicyProvider.future);
       expect((await coldStartOffline()).showSubscriptionOffer, isFalse);
+    },
+  );
+
+  test(
+    'foreground verification keeps the current subscriber visible until Play answers',
+    () async {
+      owned = [purchase(PurchaseStatus.restored)];
+      final play = await controller();
+      expect(container.read(playPolicyProvider).current?.premium, isTrue);
+      final refresh = play.refresh(verify: true);
+      expect(container.read(playPolicyProvider).current?.premium, isTrue);
+      await refresh;
+      owned = [];
+      await play.refresh(verify: true);
+      expect(
+        container.read(playPolicyProvider).current?.entitlementState,
+        AppPremiumState.free,
+      );
     },
   );
 

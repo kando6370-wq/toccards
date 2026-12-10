@@ -198,6 +198,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
     final useUpdatedSheetUi = widget.sheet && useUpdatedSkuUi;
     final selectedCard = display?.selectedCard;
     final showOfflineFallback = display?.showOfflineFallback ?? false;
+    final showConfiguredCards = _play && display?.config?.configId != null;
+    final visibleSkus = showConfiguredCards || showOfflineFallback
+        ? display!.config!.skus
+        : display?.availableSkus ?? const <SubscriptionDisplaySku>[];
     var purchaseLabel = selectedCard?.cta ?? 'SUBSCRIBE';
     if (showOfflineFallback) {
       if (_play) {
@@ -219,20 +223,20 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         ? display?.selectedSku?.offlineTrial == true
         : selectedCard?.product.canUseTrial == true &&
               selectedCard?.product.isTrialProduct == true;
-    final billingNote = _play && selectedCard != null
-        ? [
-            if (playPolicy?.legacyFree == true)
-              'Your existing free features stay available without a subscription.',
-            if (!selectedCard.copy.autoBillingNote &&
-                selectedCard.billingNote.trim().isNotEmpty)
-              selectedCard.billingNote,
-            selectedCard.product.billingSummary,
-          ].join('\n')
-        : selectedCard == null
+    final billingNote = selectedCard == null
         ? ''
         : selectedCard.copy.autoBillingNote
         ? selectedCard.product.billingSummary
         : selectedCard.billingNote;
+    final playDisclosure = [
+      if (_play && playPolicy?.legacyFree == true)
+        'Your existing free features stay available without a subscription.',
+      if (_play && selectedCard != null && !selectedCard.copy.autoBillingNote)
+        selectedCard.product.billingSummary,
+    ].join('\n');
+    final quotedTrial = display?.showTrialSwitch ?? false;
+    final showTrialSwitch =
+        quotedTrial || (_play && display?.config?.trialEnabled == true);
     final purchaseButtonTextStyle = useUpdatedSkuUi
         ? const TextStyle(
             fontFamily: 'CupertinoSystemText',
@@ -459,6 +463,18 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                     ),
             ),
           ),
+          if (playDisclosure.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              playDisclosure,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: KandoColors.text,
+                fontSize: 12,
+                height: 16 / 12,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Wrap(
             alignment: WrapAlignment.center,
@@ -579,10 +595,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                             height: display == null
                                 ? 18
                                 : switch ((
-                                    showOfflineFallback
-                                        ? display.config?.skus.length ?? 0
-                                        : display.availableSkus.length,
-                                    display.showTrialSwitch,
+                                    visibleSkus.length,
+                                    showTrialSwitch,
                                   )) {
                                     (3, true) => 5,
                                     (3, false) =>
@@ -595,19 +609,23 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                                   },
                           ),
                           if (display != null) ...[
-                            if (display.showTrialSwitch)
+                            if (showTrialSwitch)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 20),
                                 child: _TrialSwitchTile(
                                   label: display.config!.trialToggleText,
+                                  unavailable: !quotedTrial && !loading,
                                   value: display.trialOn,
                                   onChanged:
-                                      loading || busy || display.isVerifying
+                                      !quotedTrial ||
+                                          loading ||
+                                          busy ||
+                                          display.isVerifying
                                       ? null
                                       : display.toggleTrial,
                                 ),
                               ),
-                            for (final sku in display.availableSkus)
+                            for (final sku in visibleSkus)
                               if (display.card(sku) case final card?)
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 20),
@@ -625,19 +643,26 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                                         !display.isVerifying,
                                     onTap: () => display.select(sku.productId),
                                   ),
-                                ),
-                            if (showOfflineFallback) ...[
-                              for (final sku in display.config!.skus)
+                                )
+                              else if (showConfiguredCards ||
+                                  showOfflineFallback)
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 20),
                                   child: _OfflinePlanTile(
                                     sku: sku,
                                     selected:
                                         display.selectedId == sku.productId,
-                                    enabled: !busy && !display.isVerifying,
+                                    enabled:
+                                        showOfflineFallback &&
+                                        !busy &&
+                                        !display.isVerifying,
                                     onTap: () => display.select(sku.productId),
                                   ),
                                 ),
+                            if (showOfflineFallback ||
+                                (showConfiguredCards &&
+                                    visibleSkus.length >
+                                        display.availableSkus.length)) ...[
                               if (!loading)
                                 TextButton(
                                   key: const Key('subscription-products-retry'),
@@ -2418,12 +2443,13 @@ class _ConfiguredPlanTile extends StatelessWidget {
 class _TrialSwitchTile extends StatelessWidget {
   const _TrialSwitchTile({
     required this.label,
+    required this.unavailable,
     required this.value,
     required this.onChanged,
   });
 
   final String label;
-  final bool value;
+  final bool value, unavailable;
   final ValueChanged<bool>? onChanged;
 
   @override
@@ -2452,7 +2478,9 @@ class _TrialSwitchTile extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  label,
+                  unavailable
+                      ? '$label\nTrial unavailable on Google Play'
+                      : label,
                   style: const TextStyle(
                     color: KandoColors.text,
                     fontSize: 16,

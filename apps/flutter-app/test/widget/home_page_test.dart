@@ -1045,6 +1045,39 @@ void main() {
   );
 
   testWidgets(
+    'Android blurs the preview itself without blurring the unlock control',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: KandoPremiumLockedPanel(
+              title: 'Performance',
+              message: 'Premium',
+              buttonLabel: 'Unlock',
+              onPressed: () {},
+            ),
+          ),
+        ),
+      );
+      final preview = find.byKey(
+        const Key('kando-premium-locked-panel-preview'),
+      );
+      expect(
+        find.ancestor(of: preview, matching: find.byType(ImageFiltered)),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(
+          of: find.text('Unlock'),
+          matching: find.byType(ImageFiltered),
+        ),
+        findsNothing,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
     'Figma locked Performance panel renders at the 350x427 baseline',
     (tester) async {
       await (FontLoader('Fraunces')..addFont(

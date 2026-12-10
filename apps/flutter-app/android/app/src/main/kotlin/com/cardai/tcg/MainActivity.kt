@@ -325,8 +325,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun decodeNormalized(bytes: ByteArray): Bitmap {
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    internal fun decodeNormalized(bytes: ByteArray): Bitmap {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        require(options.outWidth > 0 && options.outHeight > 0) { "The selected image is invalid." }
+        // Use the same sampled coordinates for detection, EXIF rotation and rectification.
+        val longestEdge = max(options.outWidth, options.outHeight)
+        options.inSampleSize = 1
+        while (longestEdge > 2048L * options.inSampleSize) options.inSampleSize *= 2
+        options.inJustDecodeBounds = false
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
             ?: throw IllegalArgumentException("The selected image is invalid.")
         val orientation = try {
             ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
