@@ -27,3 +27,11 @@
 Android API 36 模拟器以未订阅测试会话和测试数据打开实际 `HomePage`，从 Overview 点击 Performance。1080 × 2400 整屏截图保留首页渐变和底栏，使用 Impeller OpenGLES 渲染。与用户图一对照，解锁按钮下方都能隐约看到黄绿色走势，月份和折线细节均不可辨。卡片与底栏之间按相同相对区域取样（屏宽 35%–65%、屏高 76%–82%），Android 的 RGB 中位数为 `#10100B`，图一为 `#10110C`。此前单卡截图使用纯色测试背景，省略了首页底栏。
 
 本次定向重跑未订阅首页、Android 模糊范围、锁卡布局和 350 × 427 Golden，共 4 项通过。另用正常入口 `lib/main.dart` 构建的 dev 调试包走新游客流程，已进入订阅页。随后 Windows 模拟器进程以 `0xC0000005` 退出，正常安装包的整屏和原反馈机型仍待复核。以上整屏取自测试会话。
+
+## dev 部署与 238 内测候选包
+
+2026-12-10，`1b5988b1` 合入 `dev@d6b98d40`。部署记录提交 `424a61ac` 触发 kd201 重建。11:44（北京时间），回读 `current-release`、运行清单和 `last-deployed-sha`，均对应 `branch-dev-424a61ace161-20261210114000`。部署前预检显示 PostgreSQL 18、无待执行迁移，备份文件为 1,233,075,510 字节。部署结束时 ledger 共 26 项。切换后 API health 返回 `ok`，Admin 首页及 10 个 JS/CSS 资源均返回 200，未登录的 Google 权益请求返回 401。
+
+`com.kando.kandoApp.beta` 的 `1.0.8+238` 从干净的 `d6b98d40` 构建，AAB、R8 mapping 和 `verification.json` 已归档。AAB 为 118,322,863 字节，SHA-256 为 `a5bdc663959238bdf72ccda1f74c6c0faa1f05bf334f6dd8eac7734b7fab1ff1`。上传证书与 237 一致，bundletool 校验通过，三个 ABI 均含 kd201 地址和预期 Play Integrity 项目号，20 个 64 位原生库满足 16 KB 对齐。合并后重跑的 318 项定向测试通过，静态分析无问题。
+
+截至此次回读，238 为本地签名候选包。浏览器访问 Play Console 遇到连接重置，待核对线上构建号、上传并确认内部轨道状态。
