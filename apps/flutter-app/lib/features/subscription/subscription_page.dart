@@ -203,7 +203,11 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         ? display!.config!.skus
         : display?.availableSkus ?? const <SubscriptionDisplaySku>[];
     var purchaseLabel = selectedCard?.cta ?? 'SUBSCRIBE';
-    if (showOfflineFallback) {
+    if (_play &&
+        selectedCard == null &&
+        display?.activeTrialFor(display.selectedSku) != null) {
+      purchaseLabel = 'Trial unavailable on Google Play';
+    } else if (showOfflineFallback) {
       if (_play) {
         purchaseLabel = 'Plans unavailable';
       } else if (display?.selectedSku?.offlineTrial == true) {
@@ -234,9 +238,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
       if (_play && selectedCard != null && !selectedCard.copy.autoBillingNote)
         selectedCard.product.billingSummary,
     ].join('\n');
-    final quotedTrial = display?.showTrialSwitch ?? false;
-    final showTrialSwitch =
-        quotedTrial || (_play && display?.config?.trialEnabled == true);
+    final showTrialSwitch = display?.showTrialSwitch ?? false;
     final purchaseButtonTextStyle = useUpdatedSkuUi
         ? const TextStyle(
             fontFamily: 'CupertinoSystemText',
@@ -614,11 +616,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                                 padding: const EdgeInsets.only(bottom: 20),
                                 child: _TrialSwitchTile(
                                   label: display.config!.trialToggleText,
-                                  unavailable: !quotedTrial && !loading,
                                   value: display.trialOn,
                                   onChanged:
-                                      !quotedTrial ||
-                                          loading ||
+                                      (loading && !_play) ||
                                           busy ||
                                           display.isVerifying
                                       ? null
@@ -650,10 +650,12 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                                   padding: const EdgeInsets.only(bottom: 20),
                                   child: _OfflinePlanTile(
                                     sku: sku,
+                                    trial: display.activeTrialFor(sku),
                                     selected:
                                         display.selectedId == sku.productId,
                                     enabled:
-                                        showOfflineFallback &&
+                                        (!loading || showOfflineFallback) &&
+                                        display.canSelectSku(sku) &&
                                         !busy &&
                                         !display.isVerifying,
                                     onTap: () => display.select(sku.productId),
@@ -661,8 +663,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                                 ),
                             if (showOfflineFallback ||
                                 (showConfiguredCards &&
-                                    visibleSkus.length >
-                                        display.availableSkus.length)) ...[
+                                    visibleSkus.any(
+                                      (sku) => display.card(sku) == null,
+                                    ))) ...[
                               if (!loading)
                                 TextButton(
                                   key: const Key('subscription-products-retry'),
@@ -2032,22 +2035,28 @@ class _BenefitRow extends StatelessWidget {
 class _OfflinePlanTile extends StatelessWidget {
   const _OfflinePlanTile({
     required this.sku,
+    required this.trial,
     required this.selected,
     required this.enabled,
     required this.onTap,
   });
 
   final SubscriptionDisplaySku sku;
+  final SubscriptionTrial? trial;
   final bool selected, enabled;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = sku.copy.subtitle.replaceAll(
+    // Without a Play quote, show the chosen plan name but no promotional terms.
+    final copy = trial == null
+        ? sku.copy
+        : SubscriptionCopy(name: trial!.copy.name);
+    final subtitle = copy.subtitle.replaceAll(
       '{price}',
       sku.offlineFullPrice ?? '',
     );
-    final badge = sku.copy.badge;
+    final badge = copy.badge;
     final compactBadge = badge.isNotEmpty && badge.length <= 18;
     final hasSubtitle = subtitle.trim().isNotEmpty;
     final id = sku.productId;
@@ -2095,7 +2104,7 @@ class _OfflinePlanTile extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              sku.copy.name,
+                              copy.name,
                               style: const TextStyle(
                                 color: KandoColors.text,
                                 fontSize: 16,
@@ -2146,9 +2155,9 @@ class _OfflinePlanTile extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (sku.copy.priceNote.isNotEmpty)
+                            if (copy.priceNote.isNotEmpty)
                               Text(
-                                sku.copy.priceNote,
+                                copy.priceNote,
                                 textAlign: TextAlign.right,
                                 style: const TextStyle(
                                   color: _subscriptionSheetSecondaryText,
@@ -2443,13 +2452,12 @@ class _ConfiguredPlanTile extends StatelessWidget {
 class _TrialSwitchTile extends StatelessWidget {
   const _TrialSwitchTile({
     required this.label,
-    required this.unavailable,
     required this.value,
     required this.onChanged,
   });
 
   final String label;
-  final bool value, unavailable;
+  final bool value;
   final ValueChanged<bool>? onChanged;
 
   @override
@@ -2478,9 +2486,7 @@ class _TrialSwitchTile extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  unavailable
-                      ? '$label\nTrial unavailable on Google Play'
-                      : label,
+                  label,
                   style: const TextStyle(
                     color: KandoColors.text,
                     fontSize: 16,
