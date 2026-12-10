@@ -20,6 +20,12 @@
 - 以正常入口构建 dev Debug APK，在 Android API 36 模拟器连接 kd201。订阅页和首页 Performance 的「Unlock Performance」弹窗均实测关闭 → 开启 → 关闭。两处开关状态及周方案名称随点击切换，弹窗的 Lifetime 卡保留。在这个无报价的测试会话中，选择试用后购买按钮提示 `Trial unavailable on Google Play` 并禁用。
 - 从全屏订阅返回首页时模拟器进程曾退出两次。弹窗复验通过正常首页路由进入，再点击 Performance 和解锁按钮。本轮仅验证本地修复，原账号的 Play 试用资格和真实交易待新内测包复验。
 
+## Google Play 内测 239
+
+2026-12-10 17:22（北京时间），`card dev`（`com.kando.kandoApp.beta`）从 238 更新至 `1.0.8+239`。刷新 Play Console 后，内部测试轨道显示「有效」，最新版本为 `239 (1.0.8)`，第 11 条发布记录显示「已面向内部测试人员发布」。已选中的 `Card AI Internal 20261110` 名单含 6 个账号。[测试人员加入](https://play.google.com/apps/internaltest/4701638122655801385) · [Play Console 版本详情](https://play.google.com/console/u/0/developers/7335509243736440723/app/4974197878942584909/tracks/4701638122655801385/releases/11/details)
+
+239 从干净的 `codex/dev-andriod-subscribe@e1b9348d` 构建，包含本节上方的订阅页及弹窗试用切换修复。出包前复跑 Google Play、订阅展示与恢复界面 156 项，全部通过，Flutter 静态分析通过。签名 AAB 为 118,310,339 字节，SHA-256 为 `9c91661e9131ab80b3b4b9e75cdb8b4ade78f4ddf0ba6d304b7166b918f9afd2`。上传证书与 238 一致，两包清单仅 `versionCode` 变化。bundletool、三个 ABI 的 dev API 与 Play Integrity 项目号、20 个 64 位原生库的 16 KB 对齐及 R8 mapping 均已校验。AAB、mapping 和 `verification.json` 已归档。原反馈账号在 239 上的真实试用报价、购买及恢复仍待真机复验。
+
 ## 环境核对
 
 只读核对 kd201 的 `development:google_play:com.kando.kandoApp.beta`。Page 配置版本 5，Modal 版本 3，两者均启用周基础方案关联的 `trial-3days`。普通方案的自定义说明长度为 0，试用说明选用自动，Modal 还配置了 Lifetime。另抽查 12 月 7 日以来仍在收藏中且有买入价的 3 条扫描记录，3 条都有最新的带价事件，均能匹配已发布行情。
