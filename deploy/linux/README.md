@@ -10,6 +10,8 @@ Linux 部署资产已通过 `19a6ac4` 合入；2026-09-15 已将 `dev-inner` 整
 
 后续 2026-10-12 的 `dev@e8d1dd9` 独立验收见 [v1.1.2 历史证据摘要](../../docs/releases/v1.1.2/03-data-api/app-backward-compatibility-ai-guide.md#63-保留的历史证据摘要)。这些记录不代表当前服务器状态，源码或文档核对不能替代运行环境回读。
 
+2026-12-10，Android 安装修复合入 `dev@d6b98d40`。kd201 监听器在 11:28 读到该提交，仅推进 `last-seen-sha`。本次按内测交付要求，通过此部署记录触发 kd201 完整重建，沿用既有备份和健康检查。[Android 安装反馈回归](../../docs/releases/v1.1.5/05-delivery/android-install-regression-20261210.md)
+
 ## 前置条件
 
 - Linux 服务器已安装 Docker Engine 和 Docker Compose Plugin。
