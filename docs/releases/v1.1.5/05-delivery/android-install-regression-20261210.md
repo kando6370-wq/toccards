@@ -26,6 +26,12 @@
 
 239 从干净的 `codex/dev-andriod-subscribe@e1b9348d` 构建，包含本节上方的订阅页及弹窗试用切换修复。出包前复跑 Google Play、订阅展示与恢复界面 156 项，全部通过，Flutter 静态分析通过。签名 AAB 为 118,310,339 字节，SHA-256 为 `9c91661e9131ab80b3b4b9e75cdb8b4ade78f4ddf0ba6d304b7166b918f9afd2`。上传证书与 238 一致，两包清单仅 `versionCode` 变化。bundletool、三个 ABI 的 dev API 与 Play Integrity 项目号、20 个 64 位原生库的 16 KB 对齐及 R8 mapping 均已校验。AAB、mapping 和 `verification.json` 已归档。原反馈账号在 239 上的真实试用报价、购买及恢复仍待真机复验。
 
+## Google Play 内测 240
+
+2026-12-14 09:21（北京时间），`card dev`（`com.kando.kandoApp.beta`）从 239 更新至 `1.0.8+240`。刷新 Play Console 后，内部测试轨道显示「有效」，最新版本为 `240 (1.0.8)`，第 12 条发布记录显示「已面向内部测试人员发布」。沿用 `Card AI Internal 20261110` 的 6 人名单。[测试人员加入](https://play.google.com/apps/internaltest/4701638122655801385) · [Play Console 版本详情](https://play.google.com/console/u/0/developers/7335509243736440723/app/4974197878942584909/tracks/4701638122655801385/releases/12/details)
+
+240 从干净的 `codex/dev-andriod-subscribe@3053d0b5` 构建，构建源较 239 只增加了发布记录。Flutter 静态分析和 156 项订阅相关回归通过。签名 AAB 为 118,310,334 字节，SHA-256 为 `a75470b79833ac54cee967ff9bf847a3baeef3ed88271d253bcbac86cec9c7bb`。上传证书与 239 一致，清单仅 `versionCode` 变化。已归档 AAB、R8 mapping 和 `verification.json`。真机安装、原反馈账号的试用续费价格及购买仍待验证。
+
 ## 环境核对
 
 只读核对 kd201 的 `development:google_play:com.kando.kandoApp.beta`。Page 配置版本 5，Modal 版本 3，两者均启用周基础方案关联的 `trial-3days`。普通方案的自定义说明长度为 0，试用说明选用自动，Modal 还配置了 Lifetime。另抽查 12 月 7 日以来仍在收藏中且有买入价的 3 条扫描记录，3 条都有最新的带价事件，均能匹配已发布行情。
