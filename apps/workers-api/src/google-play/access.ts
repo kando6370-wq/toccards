@@ -1,8 +1,8 @@
 import type { Env } from "../env";
 import type { AuthenticatedOwner } from "../owner-auth";
 
-export function googlePlayScope(env: Env): string | null {
-  const name = env.GOOGLE_PLAY_PACKAGE_NAME?.trim();
+export function googlePlayScope(env: Env, packageName = env.GOOGLE_PLAY_PACKAGE_NAME): string | null {
+  const name = packageName?.trim();
   if (!name || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$/.test(name) ||
       (env.APP_ENVIRONMENT !== "production" && env.APP_ENVIRONMENT !== "development")) return null;
   return `${env.APP_ENVIRONMENT}:google_play:${name}`;

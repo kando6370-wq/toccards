@@ -491,8 +491,8 @@ it("limits operator notification search, options and redacted details to the con
   }
   const headers = await adminHeaders("operator");
   const base = "/api/v1/admin/google-play/notifications";
-  const get = async (path: string) => {
-    const res = await app.request(base+path,{headers},reportEnv);
+  const get = async (path: string, bindings: Env = reportEnv) => {
+    const res = await app.request(base+path,{headers},bindings);
     expect(res.status).toBe(200);
     return (await res.json() as {data:Record<string,unknown>}).data;
   };
@@ -510,6 +510,33 @@ it("limits operator notification search, options and redacted details to the con
   expect(options.skus).toContain("notify-monthly");
   expect(JSON.stringify(options)).not.toMatch(/foreign-sku|one_time:99/);
   const url = (source: string) => "/detail?"+new URLSearchParams({topic:source,message_id:"lookup"});
+  const productionReportEnv: Env = {
+    ...reportEnv,
+    APP_ENVIRONMENT: "production",
+    ANDROID_PLAY_PACKAGE_NAME: reportEnv.GOOGLE_PLAY_PACKAGE_NAME,
+    GOOGLE_PLAY_PACKAGE_NAME: undefined,
+    GOOGLE_PLAY_TOPIC: undefined,
+  };
+  for (const storeKind of ["live", "test"]) {
+    expect(await get("?store_kind="+storeKind, productionReportEnv)).toMatchObject({scope:otherScope,total:0,rows:[]});
+  }
+  expect(await get("?message_id=lookup", productionReportEnv)).toMatchObject({scope:otherScope,total:1,rows:[{kind:"one_time:99"}]});
+  expect(await get("/options", productionReportEnv)).toEqual({kinds:["one_time:99"],skus:["foreign-sku"]});
+  expect(await get(url(topic), productionReportEnv)).toMatchObject({scope:otherScope,kind:"one_time:99"});
+  expect(await get("/options", {...productionReportEnv, GOOGLE_PLAY_PACKAGE_NAME:"com.other.app"})).toEqual({kinds:[],skus:[]});
+  const missingDevPackage = await app.request(base,{headers},{...productionReportEnv,APP_ENVIRONMENT:"development"});
+  expect(missingDevPackage.status).toBe(503);
+  const productsWithoutBilling = await app.request("/api/v1/admin/google-play/products",{headers},productionReportEnv);
+  expect(productsWithoutBilling.status).toBe(503);
+  const entitlementPath = "/api/v1/entitlements/google/play";
+  const ownerToken = await signAccessToken({owner_type:"user",owner_id:owner.owner_id,session_id:owner.session_id},env.JWT_SECRET);
+  const ownerHeaders = {Authorization:"Bearer "+ownerToken,"Content-Type":"application/json"};
+  const policy = await app.request(entitlementPath,{headers:ownerHeaders},productionReportEnv);
+  expect(policy.status).toBe(200);
+  expect(await policy.json()).toMatchObject({data:{access_policy:"free_launch",can_purchase:false,package_name:null,installation_binding:null}});
+  const inventory = await app.request(entitlementPath,{method:"POST",headers:ownerHeaders,
+    body:JSON.stringify({session_id:owner.session_id,expected_revision:0,purchase_tokens:[]})},productionReportEnv);
+  expect(inventory.status).toBe(503);
   const detail = await get(url(topic));
   expect(detail).toMatchObject({scope:reportScope,topic,kind:"subscription:2",redacted_payload:{subscriptionNotification:{notificationType:2}},latest_order_id:"GPA.notify-latest"});
   expect(JSON.stringify(detail)).not.toMatch(/secret-ciphertext|token_encrypted|token_hash|foreign-sku/);
@@ -520,6 +547,11 @@ it("limits operator notification search, options and redacted details to the con
   const retry = (authorization: typeof headers) => app.request("/api/v1/admin/google-play/retry",{method:"POST",headers:authorization,body:JSON.stringify(retryBody)},reportEnv);
   expect((await retry(headers)).status).toBe(403);
   const superAdmin = await adminHeaders("super_admin");
+  const reconcileWithoutBilling = await app.request("/api/v1/admin/google-play/orders/reconcile",{
+    method:"POST",headers:superAdmin,
+    body:JSON.stringify({order_id:"GPA.1234-5678-9012",reason:"核对正式订单",request_id:crypto.randomUUID()}),
+  },productionReportEnv);
+  expect(reconcileWithoutBilling.status).toBe(503);
   expect((await retry(superAdmin)).status).toBe(200);
   expect((await retry(superAdmin)).status).toBe(200);
   expect(await get(url(topic))).toMatchObject({state:"pending"});

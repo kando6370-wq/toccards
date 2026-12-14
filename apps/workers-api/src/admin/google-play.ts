@@ -11,20 +11,26 @@ import { utc, type PlayPlan } from "../google-play/purchases";
 export const playAdmin = new Hono<AdminBindings>();
 const error = (code: string) => ({success:false,error:{code,message:code}});
 playAdmin.onError((e,c) => e instanceof PlayError ? c.json(error(e.code),e.status) : c.json(error("GOOGLE_PLAY_ADMIN_UNAVAILABLE"),503));
-function scopeOf(c: Context<AdminBindings>) {
-  const scope = googlePlayScope(c.env);
+function scopeOf(c: Context<AdminBindings>, scope = googlePlayScope(c.env)) {
   if (!scope) throw new PlayError("GOOGLE_PLAY_NOT_CONFIGURED");
   return scope;
+}
+export function googlePlayReportScope(env: AdminBindings["Bindings"]) {
+  const { APP_ENVIRONMENT, GOOGLE_PLAY_PACKAGE_NAME, ANDROID_PLAY_PACKAGE_NAME } = env;
+  // Allow read-only reporting for the verified production package before Play billing is configured.
+  const packageName = GOOGLE_PLAY_PACKAGE_NAME ??
+    (APP_ENVIRONMENT === "production" ? ANDROID_PLAY_PACKAGE_NAME : undefined);
+  return googlePlayScope(env, packageName);
 }
 const ok = <T>(data:T) => ({success:true,data});
 function page(value?: string) { return Math.max(1,Math.min(100000,Number.parseInt(value ?? "1",10) || 1)); }
 playAdmin.get("/orders/options", async c => {
-  const scope = scopeOf(c);
+  const scope = scopeOf(c, googlePlayReportScope(c.env));
   const rows = await c.env.DB.prepare("SELECT DISTINCT country,base_plan_id FROM google_play_order WHERE scope=? ORDER BY country,base_plan_id").bind(scope).all();
   return c.json(ok({scope,rows:rows.results}));
 });
 async function orders(c: Context<AdminBindings>, exporting: boolean) {
-  const scope = scopeOf(c), db=c.env.DB, filters = c.req.query(), kind=filters.store_kind ?? "live";
+  const scope = scopeOf(c, googlePlayReportScope(c.env)), db=c.env.DB, filters = c.req.query(), kind=filters.store_kind ?? "live";
   if (!["test","live"].includes(kind)) throw new PlayError("INVALID_STORE_KIND",422);
   const where=["o.scope=?","o.store_kind=?"], args: unknown[]=[scope,kind];
   for (const [field,column] of Object.entries({owner_id:"o.owner_id",order_id:"o.order_id",country:"o.country",base_plan_id:"o.base_plan_id",kind:"e.kind",state:"p.state"})) {
@@ -90,7 +96,7 @@ const notificationFields = `i.message_id,i.topic,i.kind,${notificationEventKind}
   p.owner_id,${notificationSku} AS sku,p.store_kind,p.checked_at,p.acknowledgement`;
 
 playAdmin.get("/notifications", async c => {
-  const scope = scopeOf(c), filters = c.req.query(), db = c.env.DB;
+  const scope = scopeOf(c, googlePlayReportScope(c.env)), filters = c.req.query(), db = c.env.DB;
   const clauses = ["i.scope=?"], args: unknown[] = [scope];
   for (const [key, column] of Object.entries({message_id:"i.message_id", family:"split_part(i.kind, ':', 1)",
     state:"i.state", event_kind:filters.event_kind === "refund_review" ? "i.kind" : notificationEventKind, chain:"left(p.chain_id,12)", uid:"p.owner_id",
@@ -126,7 +132,7 @@ playAdmin.get("/notifications", async c => {
 });
 
 playAdmin.get("/notifications/options", async c => {
-  const scope = scopeOf(c), db = c.env.DB;
+  const scope = scopeOf(c, googlePlayReportScope(c.env)), db = c.env.DB;
   const [kinds, skus] = await Promise.all([
     db.prepare(`SELECT DISTINCT ${notificationEventKind} AS kind FROM google_play_inbox i WHERE i.scope=? ORDER BY kind`).bind(scope).all<{kind:string}>(),
     db.prepare(`SELECT DISTINCT choice.sku ${notificationSource}
@@ -137,7 +143,7 @@ playAdmin.get("/notifications/options", async c => {
 });
 
 playAdmin.get("/notifications/detail", async c => {
-  const scope = scopeOf(c), topic = c.req.query("topic"), id = c.req.query("message_id");
+  const scope = scopeOf(c, googlePlayReportScope(c.env)), topic = c.req.query("topic"), id = c.req.query("message_id");
   if (!topic || !id) throw new PlayError("INVALID_MESSAGE",422);
   const detail = await c.env.DB.prepare(`SELECT ${notificationFields},i.redacted_payload,p.state AS purchase_state,
     p.latest_order_id ${notificationSource} WHERE i.scope=? AND i.topic=? AND i.message_id=?`).bind(scope,topic,id).first();
