@@ -28,3 +28,11 @@ Google Play 安装后真机登录、Play Integrity 和新 Firebase Analytics、C
 ## 生产订单统计仅显示 iOS 来源
 
 同日回读生产 Worker `0407f44a` 时，计费包变量仍未配置，合并报表因此跳过 Android 查询。本地 PostgreSQL 回归在相同配置下复现了已有 Android 正式订单被排除，随后确认列表、筛选选项、汇总、XLSX 和账务明细均能读取该正式包。代码审查核对了管理员鉴权、正式包与测试数据隔离、iOS 汇总，以及补账入口和写接口继续要求计费包。Workers 专项 33 项、Admin 专项 3 项、Workers 类型检查和生产打包预检通过。订单统计修复待生产部署及登录态验收。
+
+## 生产 Google Play 验单配置
+
+2026 年 12 月 14 日，为正式包 `com.cardai.tcg` 登记独立的生产 Publisher 公钥，既有 dev 公钥仍为有效状态。用生产凭据调用 Google OAuth、订阅目录、作废订单接口均返回 HTTP 200，`cardai.pro` 的 `cardai-weekly` 和 `cardai-yearly` 均为有效方案。
+
+北京时间 15:19:17，生产 Worker `c10dcc28-a173-412a-bb16-ff5a30904b76` 通过部署 `366fc708-60f2-4e47-aae2-8bc4cb9972b8` 接管 100% 流量。该版本基于 `main@b72da47c` 对应的上一生产版本 `6b6f46b5-69a6-40b0-89cf-981e5207b31d`，仅新增 `GOOGLE_PLAY_PUBLISHER_EMAIL` 和 `GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY` 两项 Secret。候选对比确认脚本 ETag、运行时、资产配置、Smart Placement 和原有 42 项绑定一致。候选以 0% 流量预检，切流后复跑 8 项 API 烟测，状态码和响应体均与切流前一致，两个生产后台入口均返回 HTTP 200。
+
+生产库回读确认该批次的 `minimum_build=241`，`metering_enabled=false`、`sales_enabled=false`，当时尚无 241 的可信安装会话。生产后台会话过期，登录态目录刷新待复验。真实测试购买、验单和会员权益发放待 241 真机验收。
