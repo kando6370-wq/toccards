@@ -29,6 +29,8 @@ class KandoPremiumLockedPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const panelRadius = 12.0;
+    final android = Theme.of(context).platform == TargetPlatform.android;
+    final blur = ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12);
 
     return SizedBox(
       height: 427,
@@ -51,12 +53,20 @@ class KandoPremiumLockedPanel extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              const ExcludeSemantics(
-                child: IgnorePointer(child: _PremiumPerformancePreview()),
+              ExcludeSemantics(
+                child: IgnorePointer(
+                  child: android
+                      ? ImageFiltered(
+                          imageFilter: blur,
+                          child: const _PremiumPerformancePreview(),
+                        )
+                      : const _PremiumPerformancePreview(),
+                ),
               ),
               BackdropFilter(
                 key: const Key('kando-premium-locked-panel-blur'),
-                filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                enabled: !android,
+                filter: blur,
                 child: CustomPaint(
                   foregroundPainter: const _GradientRRectBorderPainter(
                     radius: panelRadius,

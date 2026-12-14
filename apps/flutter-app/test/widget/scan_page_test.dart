@@ -13,6 +13,7 @@ import 'package:go_router/go_router.dart';
 import 'package:kando_app/app/theme.dart';
 import 'package:kando_app/features/collection/collection_page.dart';
 import 'package:kando_app/features/home/home_controller.dart';
+import 'package:kando_app/features/home/home_performance_controller.dart';
 import 'package:kando_app/features/home/home_page.dart';
 import 'package:kando_app/features/profile/profile_page.dart';
 import 'package:kando_app/features/scan/scan_camera.dart';
@@ -3255,13 +3256,22 @@ void main() {
   testWidgets(
     'Scan creates reviewable matches because scans are not saved automatically',
     (tester) async {
+      final platform = defaultTargetPlatform;
       final reviewRepository = _FakeScanReviewRepository();
       await _pumpScanTestApp(
         tester,
         scanReviewRepository: reviewRepository,
+        platform: platform,
+        cachedPerformance: () => reviewRepository.confirmedItems.isEmpty
+            ? const HomePerformanceState(folderId: 'trade', hasLoaded: true)
+            : const HomePerformanceState(),
         scanCameraFactory: _TestScanCameraFactory(_TestScanCameraSession()),
       );
 
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ScanPage)),
+      );
+      expect(container.read(homePerformanceControllerProvider).hasLoaded, isTrue);
       expect(find.text('ALIGN CARD HERE'), findsOneWidget);
       expect(find.text('GALLERY'), findsOneWidget);
       expect(find.text('DONE'), findsOneWidget);
@@ -3396,9 +3406,18 @@ void main() {
       expect(submitted.language, 'English');
       expect(submitted.finish, 'Holofoil');
       expect(submitted.purchasePrice, 12.5);
+      expect(
+        container.read(homePerformanceControllerProvider).hasLoaded,
+        platform == TargetPlatform.iOS,
+        reason: 'A priced scan must invalidate the last dashboard result.',
+      );
       expect(submitted.purchaseCurrency, 'USD');
       expect(submitted.notes, 'Pulled from trade binder');
     },
+    variant: TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
   );
 
   testWidgets(
@@ -6177,6 +6196,7 @@ Future<void> _pumpScanTestApp(
   WidgetTester tester, {
   ScanResultSource? scanResultSource,
   ScanReviewRepository? scanReviewRepository,
+  HomePerformanceState Function()? cachedPerformance,
   ScanCameraFactory scanCameraFactory = const _DisabledScanCameraFactory(),
   ScanOrientationGateway orientation = const _ImmediateScanOrientationGateway(),
   ScanPermissionGateway permissions = const _GrantedScanPermissionGateway(),
@@ -6199,6 +6219,10 @@ Future<void> _pumpScanTestApp(
       overrides: [
         ..._searchOverrides(),
         homeRepositoryProvider.overrideWithValue(const MockHomeRepository()),
+        if (cachedPerformance != null)
+          homePerformanceControllerProvider.overrideWithBuild(
+            (_, _) => cachedPerformance(),
+          ),
         scanReviewRepositoryProvider.overrideWithValue(
           scanReviewRepository ?? _FakeScanReviewRepository(),
         ),

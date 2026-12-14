@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -634,6 +635,178 @@ void main() {
         ? '/subscription?presentation=sheet'
         : '/subscription';
     testWidgets(
+      'Android can switch trial on and off before and after Play quotes arrive: sheet=$sheet',
+      (tester) async {
+        billing.offer = null;
+        server.editorConfig = {
+          'title': 'Premium',
+          'plans': [
+            for (final offer in ['', 'trial'])
+              {
+                'product_id': 'premium',
+                'base_plan_id': 'monthly',
+                'offer_id': offer,
+                'label': 'Monthly',
+                'is_default': offer.isEmpty,
+              },
+          ],
+          'display': {
+            ...displayDto(),
+            'page_type': sheet ? 'modal' : 'page',
+            'trial_enabled': true,
+            'trial_toggle_text': 'Enable free trial',
+            'skus': [
+              {
+                ...displayCopyDto(),
+                'product_id': 'premium/monthly/',
+                'product_type': 'subscription',
+                'price_mode': 'actual',
+                'is_default': true,
+                'billing_note_mode': 'custom',
+                'trial': {
+                  ...displayCopyDto(),
+                  'product_id': 'premium/monthly/trial',
+                  'name': 'Trial plan',
+                  'cta': 'START TRIAL',
+                },
+              },
+              if (sheet)
+                {
+                  ...displayCopyDto(),
+                  'product_id': 'lifetime//buy',
+                  'product_type': 'non_consumable',
+                  'name': 'Lifetime',
+                  'price_mode': 'actual',
+                  'is_default': false,
+                },
+            ],
+          },
+        };
+        await openRoute(tester, location);
+        expect(
+          find.byKey(const Key('subscription-billing-custom-note')),
+          findsNothing,
+          reason:
+              'An intentionally empty operator note must leave no line above checkout.',
+        );
+        final toggle = find.byKey(const Key('subscription-trial-switch'));
+        final thumb = find.descendant(
+          of: toggle,
+          matching: find.byType(CupertinoSwitch),
+        );
+        final checkout = find.byKey(const Key('subscription-purchase-button'));
+        await tester.ensureVisible(toggle);
+        expect(tester.widget<CupertinoSwitch>(thumb).value, isFalse);
+        await tester.tap(thumb);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CupertinoSwitch>(thumb).value, isTrue);
+        expect(find.text('Trial plan'), findsOneWidget);
+        expect(find.text('Trial unavailable on Google Play'), findsOneWidget);
+        expect(
+          tester.widget<FilledButton>(checkout).onPressed,
+          isNull,
+          reason:
+              'Choosing an unquoted trial must never start the paid base plan.',
+        );
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CupertinoSwitch>(thumb).value, isFalse);
+        expect(find.text('Trial plan'), findsNothing);
+        expect(tester.widget<FilledButton>(checkout).onPressed, isNotNull);
+        expect(billing.launched, isNull);
+        if (sheet) {
+          final missing = find.byKey(
+            const Key('subscription-offline-product-lifetime//buy'),
+          );
+          await tester.ensureVisible(missing);
+          expect(tester.widget<InkWell>(missing).onTap, isNull);
+        }
+        final base =
+            (await billing.queryProductDetails({
+                  'premium',
+                })).productDetails.single
+                as GooglePlayProductDetails;
+        final baseOffer = base.productDetails.subscriptionOfferDetails!.single;
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        billing.basePlans = [];
+        final retry = find.byKey(const Key('subscription-products-retry'));
+        await tester.ensureVisible(retry);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CupertinoSwitch>(thumb).value, isTrue);
+        expect(tester.widget<FilledButton>(checkout).onPressed, isNull);
+        await tester.ensureVisible(thumb);
+        await tester.tap(thumb);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CupertinoSwitch>(thumb).value, isFalse);
+        await tester.tap(thumb);
+        await tester.pumpAndSettle();
+        expect(tester.widget<CupertinoSwitch>(thumb).value, isTrue);
+        billing.storeOffers = [
+          baseOffer,
+          SubscriptionOfferDetailsWrapper(
+            basePlanId: 'monthly',
+            offerId: 'trial',
+            offerIdToken: 'trial-token',
+            offerTags: [],
+            pricingPhases: [
+              const PricingPhaseWrapper(
+                billingCycleCount: 0,
+                billingPeriod: 'P3D',
+                formattedPrice: 'Free',
+                priceAmountMicros: 0,
+                priceCurrencyCode: 'USD',
+                recurrenceMode: RecurrenceMode.nonRecurring,
+              ),
+              ...baseOffer.pricingPhases,
+            ],
+          ),
+        ];
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(toggle);
+        expect(
+          tester.widget<CupertinoSwitch>(thumb).value,
+          isTrue,
+          reason: 'A quote refresh must honor the current trial selection.',
+        );
+        expect(find.text('Trial plan'), findsOneWidget);
+        expect(find.text('START TRIAL'), findsOneWidget);
+        expect(
+          find.byKey(const Key('subscription-billing-summary')),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Free for 3 days'), findsOneWidget);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(find.text('Trial plan'), findsNothing);
+        expect(
+          find.byKey(const Key('subscription-billing-summary')),
+          findsNothing,
+        );
+        if (sheet) {
+          await tester.tap(thumb);
+          await tester.pumpAndSettle();
+        }
+        await tester.ensureVisible(checkout);
+        await tester.tap(checkout);
+        for (var i = 0; i < 10 && billing.launched == null; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(
+          billing.launched?.offerToken,
+          sheet ? 'trial-token' : baseOffer.offerIdToken,
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
       'Android paywall explains blocked checkout after SKU selection: sheet=$sheet',
       (tester) async {
         server.sales = false;
@@ -911,6 +1084,24 @@ void main() {
   );
 
   test(
+    'foreground verification keeps the current subscriber visible until Play answers',
+    () async {
+      owned = [purchase(PurchaseStatus.restored)];
+      final play = await controller();
+      expect(container.read(playPolicyProvider).current?.premium, isTrue);
+      final refresh = play.refresh(verify: true);
+      expect(container.read(playPolicyProvider).current?.premium, isTrue);
+      await refresh;
+      owned = [];
+      await play.refresh(verify: true);
+      expect(
+        container.read(playPolicyProvider).current?.entitlementState,
+        AppPremiumState.free,
+      );
+    },
+  );
+
+  test(
     'a successful empty Play query overrides the last paid inventory even during an API outage',
     () async {
       owned = [purchase(PurchaseStatus.restored)];
@@ -1071,6 +1262,7 @@ void main() {
           quote('weekly', null),
           quote('weekly', 'trial', free: true),
           quote('weekly', 'discount'),
+          quote('weekly-plus', null),
           quote('weekly-plus', 'trial', free: true),
         ];
         final sku = {
@@ -1079,11 +1271,20 @@ void main() {
           'price_mode': 'actual',
           'is_default': true,
         };
-        void configure(String source, String target) {
+        void configure(
+          String source,
+          String target, {
+          bool secondTrial = false,
+        }) {
           server.editorConfig = {
             'title': 'Premium',
             'plans': [
-              for (final id in [source, target])
+              for (final id in [
+                source,
+                target,
+                'weekly-plus/',
+                if (secondTrial) 'weekly-plus/trial',
+              ])
                 {
                   'product_id': 'premium',
                   'base_plan_id': id.split('/')[0],
@@ -1106,6 +1307,16 @@ void main() {
                     'product_id': 'premium/$target',
                   },
                 },
+                {
+                  ...sku,
+                  'is_default': false,
+                  'product_id': 'premium/weekly-plus/',
+                  if (secondTrial)
+                    'trial': {
+                      ...displayCopyDto(),
+                      'product_id': 'premium/weekly-plus/trial',
+                    },
+                },
               ],
             },
           };
@@ -1123,11 +1334,33 @@ void main() {
         expect(display.showTrialSwitch, isFalse);
         configure('weekly/', 'weekly/discount');
         await display.load(refreshConfig: true);
-        expect(display.showTrialSwitch, isFalse);
+        display.toggleTrial(true);
+        expect(display.trialOn, isTrue);
+        expect(
+          display.canPurchase,
+          isFalse,
+          reason: 'A paid discount cannot fulfill a displayed free trial.',
+        );
+        expect(await display.confirmPurchase(), isNull);
         configure('weekly/', 'weekly/trial');
         await display.load(refreshConfig: true);
         expect(display.showTrialSwitch, isTrue);
+        expect(
+          display.trialOn,
+          isFalse,
+          reason: 'A replacement offer requires a new selection.',
+        );
         display.toggleTrial(true);
+        display.select('premium/weekly-plus/');
+        await display.load(refreshConfig: true);
+        expect(display.selectedCard?.product.id, 'premium/weekly-plus/');
+        expect(
+          display.trialOn,
+          isTrue,
+          reason:
+              'Selecting an unrelated plan keeps the original trial slot on after resume.',
+        );
+        display.select('premium/weekly/');
         final selected =
             (await display.confirmPurchase())!.storeData as PlayChoice;
         expect(selected.terms, contains('Free for 3 days'));
@@ -1140,9 +1373,22 @@ void main() {
         expect(await play.buy(placement, selected), isFalse);
         expect(billing.launched, isNull);
         expect(await display.confirmPurchase(), isNull);
+        expect(display.trialOn, isTrue);
         display.toggleTrial(false);
-        expect(display.showTrialSwitch, isFalse);
+        expect(display.showTrialSwitch, isTrue);
         expect(display.selectedCard?.product.id, 'premium/weekly/');
+        configure('weekly/', 'weekly/trial', secondTrial: true);
+        await display.load(refreshConfig: true);
+        display.toggleTrial(true);
+        expect(
+          display.selectedCard?.product.id,
+          'premium/weekly-plus/trial',
+          reason: 'As on iOS, prefer an available trial over an unquoted slot.',
+        );
+        server.pagePublished = server.modalPublished = false;
+        await display.load(refreshConfig: true);
+        expect(display.showTrialSwitch, isFalse);
+        expect(display.trialOn, isFalse);
       },
     );
   }

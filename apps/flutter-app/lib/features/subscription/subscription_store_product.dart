@@ -6,6 +6,13 @@ import 'subscription_display_config.dart';
 
 enum TrialEligibility { eligible, ineligible, unknown }
 
+// Play keys are product/basePlan/offer. A base plan has an empty offer segment.
+bool isLinkedPlayOffer(String baseId, String? offerId) =>
+    offerId != null &&
+    baseId.endsWith('/') &&
+    offerId != baseId &&
+    offerId.startsWith(baseId);
+
 class SubscriptionStoreProduct {
   const SubscriptionStoreProduct({
     required this.product,
@@ -74,8 +81,7 @@ class SubscriptionStoreProduct {
       return false;
     }
     if (product.store == SubscriptionStore.googlePlay) {
-      // PlayChoice keys are subscription/basePlan/offer. Only a base has an empty offer.
-      return id.endsWith('/') && target.id.startsWith(id);
+      return isLinkedPlayOffer(id, target.id);
     }
     return groupId != null &&
         groupId == target.groupId &&

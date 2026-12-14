@@ -198,8 +198,16 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
     final useUpdatedSheetUi = widget.sheet && useUpdatedSkuUi;
     final selectedCard = display?.selectedCard;
     final showOfflineFallback = display?.showOfflineFallback ?? false;
+    final showConfiguredCards = _play && display?.config?.configId != null;
+    final visibleSkus = showConfiguredCards || showOfflineFallback
+        ? display!.config!.skus
+        : display?.availableSkus ?? const <SubscriptionDisplaySku>[];
     var purchaseLabel = selectedCard?.cta ?? 'SUBSCRIBE';
-    if (showOfflineFallback) {
+    if (_play &&
+        selectedCard == null &&
+        display?.activeTrialFor(display.selectedSku) != null) {
+      purchaseLabel = 'Trial unavailable on Google Play';
+    } else if (showOfflineFallback) {
       if (_play) {
         purchaseLabel = 'Plans unavailable';
       } else if (display?.selectedSku?.offlineTrial == true) {
@@ -219,20 +227,18 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         ? display?.selectedSku?.offlineTrial == true
         : selectedCard?.product.canUseTrial == true &&
               selectedCard?.product.isTrialProduct == true;
-    final billingNote = _play && selectedCard != null
-        ? [
-            if (playPolicy?.legacyFree == true)
-              'Your existing free features stay available without a subscription.',
-            if (!selectedCard.copy.autoBillingNote &&
-                selectedCard.billingNote.trim().isNotEmpty)
-              selectedCard.billingNote,
-            selectedCard.product.billingSummary,
-          ].join('\n')
-        : selectedCard == null
+    final billingNote = selectedCard == null
         ? ''
         : selectedCard.copy.autoBillingNote
         ? selectedCard.product.billingSummary
         : selectedCard.billingNote;
+    final playDisclosure = [
+      if (_play && playPolicy?.legacyFree == true)
+        'Your existing free features stay available without a subscription.',
+      if (_play && selectedCard != null && !selectedCard.copy.autoBillingNote)
+        selectedCard.product.billingSummary,
+    ].join('\n');
+    final showTrialSwitch = display?.showTrialSwitch ?? false;
     final purchaseButtonTextStyle = useUpdatedSkuUi
         ? const TextStyle(
             fontFamily: 'CupertinoSystemText',
@@ -459,6 +465,18 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                     ),
             ),
           ),
+          if (playDisclosure.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              playDisclosure,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: KandoColors.text,
+                fontSize: 12,
+                height: 16 / 12,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Wrap(
             alignment: WrapAlignment.center,
@@ -579,10 +597,8 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                             height: display == null
                                 ? 18
                                 : switch ((
-                                    showOfflineFallback
-                                        ? display.config?.skus.length ?? 0
-                                        : display.availableSkus.length,
-                                    display.showTrialSwitch,
+                                    visibleSkus.length,
+                                    showTrialSwitch,
                                   )) {
                                     (3, true) => 5,
                                     (3, false) =>
@@ -595,19 +611,21 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                                   },
                           ),
                           if (display != null) ...[
-                            if (display.showTrialSwitch)
+                            if (showTrialSwitch)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 20),
                                 child: _TrialSwitchTile(
                                   label: display.config!.trialToggleText,
                                   value: display.trialOn,
                                   onChanged:
-                                      loading || busy || display.isVerifying
+                                      (loading && !_play) ||
+                                          busy ||
+                                          display.isVerifying
                                       ? null
                                       : display.toggleTrial,
                                 ),
                               ),
-                            for (final sku in display.availableSkus)
+                            for (final sku in visibleSkus)
                               if (display.card(sku) case final card?)
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 20),
@@ -625,19 +643,29 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                                         !display.isVerifying,
                                     onTap: () => display.select(sku.productId),
                                   ),
-                                ),
-                            if (showOfflineFallback) ...[
-                              for (final sku in display.config!.skus)
+                                )
+                              else if (showConfiguredCards ||
+                                  showOfflineFallback)
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 20),
                                   child: _OfflinePlanTile(
                                     sku: sku,
+                                    trial: display.activeTrialFor(sku),
                                     selected:
                                         display.selectedId == sku.productId,
-                                    enabled: !busy && !display.isVerifying,
+                                    enabled:
+                                        (!loading || showOfflineFallback) &&
+                                        display.canSelectSku(sku) &&
+                                        !busy &&
+                                        !display.isVerifying,
                                     onTap: () => display.select(sku.productId),
                                   ),
                                 ),
+                            if (showOfflineFallback ||
+                                (showConfiguredCards &&
+                                    visibleSkus.any(
+                                      (sku) => display.card(sku) == null,
+                                    ))) ...[
                               if (!loading)
                                 TextButton(
                                   key: const Key('subscription-products-retry'),
@@ -2007,22 +2035,28 @@ class _BenefitRow extends StatelessWidget {
 class _OfflinePlanTile extends StatelessWidget {
   const _OfflinePlanTile({
     required this.sku,
+    required this.trial,
     required this.selected,
     required this.enabled,
     required this.onTap,
   });
 
   final SubscriptionDisplaySku sku;
+  final SubscriptionTrial? trial;
   final bool selected, enabled;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = sku.copy.subtitle.replaceAll(
+    // Without a Play quote, show the chosen plan name but no promotional terms.
+    final copy = trial == null
+        ? sku.copy
+        : SubscriptionCopy(name: trial!.copy.name);
+    final subtitle = copy.subtitle.replaceAll(
       '{price}',
       sku.offlineFullPrice ?? '',
     );
-    final badge = sku.copy.badge;
+    final badge = copy.badge;
     final compactBadge = badge.isNotEmpty && badge.length <= 18;
     final hasSubtitle = subtitle.trim().isNotEmpty;
     final id = sku.productId;
@@ -2070,7 +2104,7 @@ class _OfflinePlanTile extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              sku.copy.name,
+                              copy.name,
                               style: const TextStyle(
                                 color: KandoColors.text,
                                 fontSize: 16,
@@ -2121,9 +2155,9 @@ class _OfflinePlanTile extends StatelessWidget {
                                 ),
                               ),
                             ),
-                            if (sku.copy.priceNote.isNotEmpty)
+                            if (copy.priceNote.isNotEmpty)
                               Text(
-                                sku.copy.priceNote,
+                                copy.priceNote,
                                 textAlign: TextAlign.right,
                                 style: const TextStyle(
                                   color: _subscriptionSheetSecondaryText,

@@ -360,6 +360,11 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
           return PlayPolicy(metered: false, legacyFree: policy.legacyFree);
         }
         if (generation != _generation) return const PlayPolicy();
+        // Keep a verified subscriber visible during rechecks of the same Play inventory.
+        if (state.current?.entitlementState == AppPremiumState.premium &&
+            (data['premium'] != true || !listEquals(_verifiedTokens, tokens))) {
+          state = const AsyncLoading();
+        }
         final revision = data['inventory_revision'];
         if (revision is! int) {
           throw const FormatException('Missing Google Play inventory revision');
@@ -637,9 +642,6 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         generation = _generation,
         request = ++_refreshRequest;
     if (session?.platform != AppPlatform.android) return const PlayPolicy();
-    if (state.current?.entitlementState == AppPremiumState.premium) {
-      state = const AsyncLoading();
-    }
     try {
       final policy = await _queuePolicy(session!, generation, verify: verify);
       if (generation != _generation || request != _refreshRequest) {
