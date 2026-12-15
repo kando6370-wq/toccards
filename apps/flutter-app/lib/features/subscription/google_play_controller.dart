@@ -100,9 +100,19 @@ Map<String, dynamic> playFallbackConfig(AppEnvironment environment) {
           'label': period == 'weekly' ? 'Weekly' : 'Yearly',
           'is_default': period == 'yearly',
         },
+      {
+        'product_id': prod ? 'cardai.lifetime' : 'cardaidev1.lifetime',
+        'base_plan_id': '',
+        'offer_id': 'lifetime',
+        'label': 'Lifetime',
+        'is_default': false,
+      },
     ],
   };
 }
+
+String playDisplayId(Map plan) =>
+    '${plan['product_id']}/${plan['base_plan_id']}/${plan['offer_id'] ?? ''}';
 
 String _playRenewalLabel(String period) => switch (period) {
   'P1W' || 'P7D' => 'Weekly',
@@ -668,15 +678,27 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
 
   Future<Map<String, dynamic>?> _displayConfig(
     SubscriptionPageType placement, {
-    bool checkout = false,
+    String? oneTimeCheckout,
   }) async {
     final data = await _call(
       _session!,
       'GET',
-      '/google-play/catalog?placement=${placement.name}&presentation=1${checkout ? '&checkout=1' : ''}',
+      '/google-play/catalog?placement=${placement.name}&presentation=1${oneTimeCheckout != null ? '&checkout=1' : ''}',
     );
     if (data['status'] == 'not_applicable') return null;
     if (data['status'] == 'unconfigured') {
+      // Only the renewal plans have permanent admission. Checkout must still
+      // confirm the exact buy option against the server's live Play catalog.
+      if (oneTimeCheckout != null) {
+        final products = data['products'];
+        if (products is! List ||
+            !products
+                .whereType<Map>()
+                .map(playDisplayId)
+                .contains(oneTimeCheckout)) {
+          return null;
+        }
+      }
       return playFallbackConfig(AppConfig.environment);
     }
     final config = data['config'];
@@ -779,7 +801,10 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
       return false;
     }
     final catalog = await choicesForConfig(
-      await _displayConfig(placement, checkout: selected.buyOption != null),
+      await _displayConfig(
+        placement,
+        oneTimeCheckout: selected.buyOption == null ? null : selected.key,
+      ),
     );
     final fresh = catalog.choices
         .where(

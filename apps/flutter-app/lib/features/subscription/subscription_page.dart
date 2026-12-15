@@ -198,7 +198,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
     final useUpdatedSheetUi = widget.sheet && useUpdatedSkuUi;
     final selectedCard = display?.selectedCard;
     final showOfflineFallback = display?.showOfflineFallback ?? false;
-    final showConfiguredCards = _play && display?.config?.configId != null;
+    final showConfiguredCards =
+        _play &&
+        (display?.config?.configId != null ||
+            display?.config?.isLocalFallback == true);
     final visibleSkus = showConfiguredCards || showOfflineFallback
         ? display!.config!.skus
         : display?.availableSkus ?? const <SubscriptionDisplaySku>[];

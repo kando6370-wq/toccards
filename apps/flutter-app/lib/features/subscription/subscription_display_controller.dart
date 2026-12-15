@@ -153,7 +153,9 @@ class SubscriptionDisplayController extends ChangeNotifier {
     if (product == null || (!linked && product.type != sku.type)) return null;
     final copy = product.useNeutralCopy
         ? const SubscriptionCopy(name: 'Premium')
-        : config!.isLocalFallback && product.product.store == SubscriptionStore.googlePlay
+        : config!.isLocalFallback &&
+              product.product.store == SubscriptionStore.googlePlay &&
+              product.type == DisplayProductType.subscription
         ? SubscriptionCopy(name: product.product.title)
         : linked
         ? sku.trial!.copy

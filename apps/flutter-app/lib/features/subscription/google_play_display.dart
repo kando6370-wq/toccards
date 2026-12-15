@@ -26,10 +26,15 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
         skus: [
           for (final plan in (defaults['plans'] as List).cast<Map>())
             SubscriptionDisplaySku(
-              productId: '${plan['product_id']}/${plan['base_plan_id']}/',
-              type: DisplayProductType.subscription,
+              productId: playDisplayId(plan),
+              type: plan['base_plan_id'] == ''
+                  ? DisplayProductType.nonConsumable
+                  : DisplayProductType.subscription,
               isDefault: plan['is_default'] as bool,
-              copy: SubscriptionCopy(name: plan['label'] as String),
+              copy: SubscriptionCopy(
+                name: plan['label'] as String,
+                cta: plan['base_plan_id'] == '' ? 'BUY NOW' : '',
+              ),
               offlinePrice: 'Price unavailable',
               offlineFullPrice: '',
             ),
@@ -58,7 +63,7 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
                   skus: [
                     for (final plan in (config['plans'] as List).whereType<Map>())
                       SubscriptionDisplaySku(
-                        productId: '${plan['product_id']}/${plan['base_plan_id']}/${plan['offer_id'] ?? ''}',
+                        productId: playDisplayId(plan),
                         isDefault: plan['is_default'] == true,
                         type: plan['base_plan_id'] == ''
                             ? DisplayProductType.nonConsumable
