@@ -14,7 +14,6 @@ const _detectionInputSize = 640;
 const _cardWidth = 745;
 const _cardHeight = 1043;
 const _scoreThreshold = 0.35;
-const _maskThreshold = 0.5;
 const _minimumCardAreaFraction = 0.025;
 const _landscapeEdgeRatioThreshold = 1.15;
 const _detectionMean = [103.53, 116.28, 123.675];
@@ -208,8 +207,9 @@ _SelectedCard _extractCardGeometry(
   final maskRows = outputs.maskShape[outputs.maskShape.length - 2];
   final maskCols = outputs.maskShape.last;
   final maskStride = maskRows * maskCols;
+  final maskPixels = outputs.masks.length * (outputs.masks is Uint8List ? 8 : 1);
   if (outputs.detections.length < detectionCount * detectionStride ||
-      outputs.masks.length < detectionCount * maskStride ||
+      maskPixels < detectionCount * maskStride ||
       prepared.resizedWidth > maskCols ||
       prepared.resizedHeight > maskRows) {
     throw const ScanImageProcessingException(
@@ -239,7 +239,7 @@ _SelectedCard _extractCardGeometry(
       resizedHeight: prepared.resizedHeight,
       sourceWidth: prepared.sourceWidth,
       sourceHeight: prepared.sourceHeight,
-      threshold: _maskThreshold,
+      threshold: ScanModelRuntime.maskThreshold,
     );
     if (fit == null || fit.areaRatio < _minimumCardAreaFraction) continue;
     var points = orderScanCorners(fit.points);
@@ -295,7 +295,7 @@ class _DetectionOutputs {
 
   final Float32List detections;
   final List<int> detectionShape;
-  final Float32List masks;
+  final List<num> masks;
   final List<int> maskShape;
 }
 

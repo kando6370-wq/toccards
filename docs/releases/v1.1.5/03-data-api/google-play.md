@@ -56,9 +56,25 @@ kd201 从 dev Pub/Sub 订阅拉取。使用推送的环境通过 `POST /api/v1/g
 
 Google Play 回读 `com.kando.kandoApp.beta` 的 `cardai.dev`，`cardai-dev-weekly-auto-v2` 为 `ACTIVE / P1W`，`cardai-dev-yearly-auto-v2` 为 `ACTIVE / P1Y`。美国区分别为每周 USD 4.99、每年 USD 69.99。旧的两个 `-auto` 方案均为 `INACTIVE / P1M`。其他地区以 Play 设备报价为准。
 
-Page、Modal 各自优先采用已启用的配置。无配置时仅使用对应环境的两个无优惠基础方案，付款前复核当前账号、本位置的方案和全部价格阶段。服务端对兜底方案精确匹配环境、包名、商品、基础方案及空优惠 ID。旧方案和单独优惠依原商品准入规则验单与恢复。收入事件仍依赖商品绑定。
+当时的 Page、Modal 无配置时仅展示两个无优惠基础方案。2026-12-14 起的本地三卡规则见下节。服务端对周、年基础方案精确匹配环境、包名、商品、基础方案及空优惠 ID。旧方案和单独优惠依原商品准入规则验单与恢复。收入事件仍依赖商品绑定。
 
 在 kd201，开启开发安装豁免的 beta 侧载包可测试免费皇冠、Performance 锁定、一个自定义收藏夹和相机／相册共用的 10 次成功扫描。测试标志仅用于对新版侧载会话施加限制。已登记的存量用户继续使用原资格。真实结算需要可信 Play 构建及已启用的新售和计费开关。2026-12-02 回查时，rollout、测试空间与可信构建均为空，Play Integrity 包名、证书与服务账号尚待配置。
+
+<a id="android-lifetime-fallback"></a>
+### Android 兜底补回 Lifetime（2026-12-14）
+
+`7cd82d1a` 的 `playFallbackConfig` 只生成周、年方案，展示转换固定按订阅拼接空优惠，部分报价返回时页面还会隐藏无报价的兜底卡片。用 Dart 3.13.7 直接运行原函数，两个环境均返回 `[Weekly, Yearly]`，检查一次性选项失败（退出码 1）。
+
+Page、Modal 分别读取配置。无配置或全部停用时展示 Weekly、Yearly（默认）和 Lifetime。Play Console 只读核对两个包的 `lifetime` 购买选项均有效、向后兼容。dev 使用 `cardaidev1.lifetime//lifetime`，prod 使用 `cardai.lifetime//lifetime`。中间的基础方案 ID 为空，末段是购买选项 ID。缺少报价时保留卡片并允许重试，不能以其他方案代购。
+
+Lifetime 属于非消耗型一次性商品。购买前 App 请求当前入口的 `GET /google-play/catalog?placement=…&presentation=1&checkout=1`，要求兜底商品完整匹配服务端 `products` 中已准入且仍可售的选项，并重新核对设备报价。周、年的固定验单范围、已启用的运营配置、iOS 和 V1 接口保持不变。商店商品有效不代表后台已准入。
+
+本地验证与代码审查（Windows，2026-12-14）
+
+- 同一 Dart 复现脚本修复后在两个环境均返回 `[Weekly, Yearly, Lifetime]`，退出码 0。Flutter 3.47.9 在 `apps/flutter-app` 运行 `flutter test --no-pub --reporter expanded test/google_play_controller_test.dart --name 'Lifetime|unconfigured Play|retry replaces|cold start|offline startup Page|cached Android Page'`。首轮 9 项通过，2 项在模拟拉起支付后等待动画结束超时。改为等待模拟商店收到购买请求并检查参数，复跑 11 项通过（退出码 0）。
+- `flutter test --no-pub --reporter expanded` 指定 `test/` 下的 `google_play_controller`、`startup_subscription_gate`、`subscription_android_free_policy`、`subscription_display`、`subscription_restore_ui`、`subscription_product_registry`、`subscription_entitlement_cache`、`subscription_analytics`、`subscription_server_entitlement_sync` 九个 `_test.dart` 文件，189 项通过（含上述 11 项）。`flutter analyze --no-pub` 无问题。Node 22.23.4 和 pnpm 11.28.10 在仓库根目录运行 `pnpm --filter @kando/workers-api exec vitest run src/google-play/subscriptions.postgres.test.ts --maxWorkers=1`，22 项通过。以上命令退出码均为 0。
+- 代码审查通过。已核对两个入口的优先级、缺报价占位、年订阅默认选择、一次性计费说明和结算参数。失效、选项变更或变价时无法拉起原报价付款。共享界面的改动仅命中 Google Play，未改 StoreKit、服务端或商品准入数据。
+- 测试使用模拟 Billing 和 Publisher 响应。dev 后台会话过期，kd201 的本地 SSH 身份文件不可用，未确认 dev、prod 商品准入。`adb devices -l` 未列出设备，Windows 环境未运行 iOS 真机。发布前由运营确认两个环境的商品准入，由移动端 QA 在 Play 安装包验证实际报价、一次性购买、权益与恢复。未打包或发布。
 
 ### 后台查询通知
 
@@ -136,7 +152,7 @@ Windows 本地使用 Node 22.23.4 和 pnpm 11.28.10。修复前 `billing-order-r
 
 在订阅页或订阅大弹窗的编辑器中，开启试用切换，选择一个基础方案，再从「关联免费试用优惠」选择 Offer ID。候选来自同一订阅和基础方案，要求优惠已启用、在有效期内，且至少一个向新订阅者开放的地区有免费的首个价格阶段。纯折扣和本配置中已占用的优惠不会出现在候选中。目标以完整的 `订阅 ID/基础方案 ID/优惠 ID` 保存，切换周、年方案时须重新选择，即使两个方案用同一个 Offer ID 也不能沿用。基础方案及其关联优惠均需准入才能启用配置。
 
-此前编辑器、服务端和 Flutter 都按 Apple 的订阅组、周期及等级判断试用，导致 Play 折扣优惠也能作为关联起点。现在保存和启用均按 Play 实时目录校验。12 月 2 日版本仅在当前账号的商店报价包含所关联的免费阶段时显示试用开关。12 月 10 日的客户端修复改为由生效配置决定展示开关，实际免费阶段决定能否开启，结算再次核对报价并使用 Google 返回的优惠令牌。iOS 按 StoreKit 商品所在组、周期、等级和免费试用信息匹配。
+此前编辑器、服务端和 Flutter 都按 Apple 的订阅组、周期及等级判断试用，导致 Play 折扣优惠也能作为关联起点。现在保存和启用均按 Play 实时目录校验。12 月 2 日版本仅在当前账号的商店报价包含所关联的免费阶段时显示试用开关。12 月 10 日的客户端先改为按生效配置展示开关，后续回归将切换方案与结算分开。两个入口即使缺报价也可打开和关闭开关，试用结算需复核同一基础方案的免费阶段，并使用 Google 返回的对应优惠令牌。iOS 按 StoreKit 商品所在组、周期、等级和免费试用信息匹配。
 
 12 月 2 日通过 kd201 只读复查 `cardai.dev`，周基础方案 `cardai-dev-weekly-auto-v2` 的 `trial-3days` 已从草稿变为 `ACTIVE`，首阶段免费 3 天，覆盖香港在内的 174 个地区。年基础方案 `cardai-dev-yearly-auto-v2` 的优惠列表为空。用 `2ea65df0` 的 Admin 候选筛选和 API 校验读取这份真实目录，Page 和 Modal 均能选中周方案试用，均拒绝把该优惠关联到年方案。
 

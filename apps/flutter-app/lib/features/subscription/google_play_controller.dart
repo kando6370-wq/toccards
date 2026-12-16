@@ -100,9 +100,19 @@ Map<String, dynamic> playFallbackConfig(AppEnvironment environment) {
           'label': period == 'weekly' ? 'Weekly' : 'Yearly',
           'is_default': period == 'yearly',
         },
+      {
+        'product_id': prod ? 'cardai.lifetime' : 'cardaidev1.lifetime',
+        'base_plan_id': '',
+        'offer_id': 'lifetime',
+        'label': 'Lifetime',
+        'is_default': false,
+      },
     ],
   };
 }
+
+String playDisplayId(Map plan) =>
+    '${plan['product_id']}/${plan['base_plan_id']}/${plan['offer_id'] ?? ''}';
 
 String _playRenewalLabel(String period) => switch (period) {
   'P1W' || 'P7D' => 'Weekly',
@@ -256,7 +266,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
   final _events = StreamController<String>.broadcast();
   Stream<String> get events => _events.stream;
   int _generation = 0;
-  int _refreshRequest = 0;
+  late Future<PlayPolicy> _latestRefresh;
   String? _boundSession;
   Timer? _expiry;
   int? _reportingGeneration;
@@ -637,25 +647,33 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     }
   }
 
-  Future<PlayPolicy> _refreshCurrent({bool verify = false}) async {
-    final session = _session,
-        generation = _generation,
-        request = ++_refreshRequest;
-    if (session?.platform != AppPlatform.android) return const PlayPolicy();
-    try {
-      final policy = await _queuePolicy(session!, generation, verify: verify);
-      if (generation != _generation || request != _refreshRequest) {
-        return const PlayPolicy();
+  Future<PlayPolicy> _refreshCurrent({bool verify = false}) {
+    final session = _session, generation = _generation;
+    if (session?.platform != AppPlatform.android) {
+      return Future.value(const PlayPolicy());
+    }
+    // Checkout and resume can overlap. Queue store reads independently but let
+    // superseded callers observe the newest result for this session only.
+    late final Future<PlayPolicy> current;
+    Future<PlayPolicy> refresh() async {
+      final PlayPolicy policy;
+      try {
+        policy = await _queuePolicy(session!, generation, verify: verify);
+      } catch (error, stack) {
+        if (generation != _generation) return const PlayPolicy();
+        if (!identical(current, _latestRefresh)) return _latestRefresh;
+        state = AsyncError(error, stack);
+        rethrow;
       }
+      if (generation != _generation) return const PlayPolicy();
+      if (!identical(current, _latestRefresh)) return _latestRefresh;
       state = AsyncData(policy);
       return policy;
-    } catch (error, stack) {
-      if (generation != _generation || request != _refreshRequest) {
-        return const PlayPolicy();
-      }
-      state = AsyncError(error, stack);
-      rethrow;
     }
+
+    current = refresh();
+    _latestRefresh = current;
+    return current;
   }
 
   Future<void> refresh({bool verify = false}) async {
@@ -668,15 +686,27 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
 
   Future<Map<String, dynamic>?> _displayConfig(
     SubscriptionPageType placement, {
-    bool checkout = false,
+    String? oneTimeCheckout,
   }) async {
     final data = await _call(
       _session!,
       'GET',
-      '/google-play/catalog?placement=${placement.name}&presentation=1${checkout ? '&checkout=1' : ''}',
+      '/google-play/catalog?placement=${placement.name}&presentation=1${oneTimeCheckout != null ? '&checkout=1' : ''}',
     );
     if (data['status'] == 'not_applicable') return null;
     if (data['status'] == 'unconfigured') {
+      // Only the renewal plans have permanent admission. Checkout must still
+      // confirm the exact buy option against the server's live Play catalog.
+      if (oneTimeCheckout != null) {
+        final products = data['products'];
+        if (products is! List ||
+            !products
+                .whereType<Map>()
+                .map(playDisplayId)
+                .contains(oneTimeCheckout)) {
+          return null;
+        }
+      }
       return playFallbackConfig(AppConfig.environment);
     }
     final config = data['config'];
@@ -779,7 +809,10 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
       return false;
     }
     final catalog = await choicesForConfig(
-      await _displayConfig(placement, checkout: selected.buyOption != null),
+      await _displayConfig(
+        placement,
+        oneTimeCheckout: selected.buyOption == null ? null : selected.key,
+      ),
     );
     final fresh = catalog.choices
         .where(

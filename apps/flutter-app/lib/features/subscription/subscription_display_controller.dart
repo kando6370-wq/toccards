@@ -69,11 +69,8 @@ class SubscriptionDisplayController extends ChangeNotifier {
   SubscriptionDisplayConfig? config;
   Map<String, SubscriptionStoreProduct> products = const {};
   String? selectedId, errorMessage;
-  String? _activeTrialSkuId;
-  bool isLoading = true,
-      isVerifying = false,
-      trialOn = false,
-      trialInvalid = false;
+  SubscriptionDisplaySku? _trialSlot;
+  bool isLoading = true, isVerifying = false, trialInvalid = false;
   bool _disposed = false,
       _usedFallback = false,
       _hasShownProducts = false,
@@ -95,7 +92,13 @@ class SubscriptionDisplayController extends ChangeNotifier {
       availableSkus.isEmpty &&
       !_hasShownProducts;
   List<SubscriptionDisplaySku> get availableSkus {
-    final matches = config?.skus.where((sku) => products[sku.productId]?.type == sku.type);
+    final matches = config?.skus.where(
+      (sku) =>
+          products[sku.productId]?.type == sku.type ||
+          (previewConfiguredSkus &&
+              activeTrialFor(sku) != null &&
+              _validTrial(sku)),
+    );
     if (matches == null) return const [];
     return (previewConfiguredSkus ? matches.take(3) : matches).toList(growable: false);
   }
@@ -107,15 +110,38 @@ class SubscriptionDisplayController extends ChangeNotifier {
   }
 
   bool _validTrial(SubscriptionDisplaySku sku) {
-    final source = products[sku.productId];
     final target = products[sku.trial?.productId];
-    return config?.trialEnabled == true &&
-        source != null &&
-        target != null &&
-        source.matchesTrial(target);
+    if (config?.trialEnabled != true || target == null) return false;
+    final source = products[sku.productId];
+    if (source != null) return source.matchesTrial(target);
+    // A Play trial includes its own renewal phase and checkout token.
+    return previewConfiguredSkus &&
+        sku.type == DisplayProductType.subscription &&
+        target.product.store == SubscriptionStore.googlePlay &&
+        target.type == DisplayProductType.subscription &&
+        target.canUseTrial &&
+        isLinkedPlayOffer(sku.productId, target.id);
   }
 
-  bool get showTrialSwitch => trialOn || availableSkus.any(_validTrial);
+  bool get trialOn => _trialSlot != null;
+  SubscriptionTrial? activeTrialFor(SubscriptionDisplaySku? sku) =>
+      sku?.productId == _trialSlot?.productId ? sku?.trial : null;
+
+  Iterable<SubscriptionDisplaySku> get _trialCandidates {
+    if (!previewConfiguredSkus) return availableSkus.where(_validTrial);
+    if (config?.trialEnabled != true) return const [];
+    return config!.skus.where(
+      (sku) =>
+          sku.type == DisplayProductType.subscription &&
+          isLinkedPlayOffer(sku.productId, sku.trial?.productId),
+    );
+  }
+
+  bool get showTrialSwitch => trialOn || _trialCandidates.isNotEmpty;
+  bool canSelectSku(SubscriptionDisplaySku sku) =>
+      showOfflineFallback ||
+      availableSkus.contains(sku) ||
+      (previewConfiguredSkus && activeTrialFor(sku) != null);
   bool get canPurchase =>
       !_disposed &&
       !isLoading &&
@@ -123,17 +149,24 @@ class SubscriptionDisplayController extends ChangeNotifier {
       !trialInvalid &&
       selectedCard != null;
   bool get canAttemptFallbackPurchase =>
-      !_disposed && showOfflineFallback && !isVerifying && selectedSku != null;
+      !previewConfiguredSkus &&
+      !_disposed &&
+      showOfflineFallback &&
+      !isVerifying &&
+      selectedSku != null;
   SubscriptionDisplayCard? get selectedCard =>
       selectedSku == null ? null : card(selectedSku!);
 
   SubscriptionDisplayCard? card(SubscriptionDisplaySku sku) {
-    final linked = trialOn && _activeTrialSkuId == sku.productId;
+    final linked = _trialSlot?.productId == sku.productId;
+    if (linked && previewConfiguredSkus && !_validTrial(sku)) return null;
     final product = products[linked ? sku.trial?.productId : sku.productId];
     if (product == null || (!linked && product.type != sku.type)) return null;
     final copy = product.useNeutralCopy
         ? const SubscriptionCopy(name: 'Premium')
-        : config!.isLocalFallback && product.product.store == SubscriptionStore.googlePlay
+        : config!.isLocalFallback &&
+              product.product.store == SubscriptionStore.googlePlay &&
+              product.type == DisplayProductType.subscription
         ? SubscriptionCopy(name: product.product.title)
         : linked
         ? sku.trial!.copy
@@ -204,10 +237,16 @@ class SubscriptionDisplayController extends ChangeNotifier {
         _hasShownProducts = available.isNotEmpty;
         _offlinePreviewActive = !_hasShownProducts;
         final visible = _hasShownProducts ? available : candidate.skus;
-        if (visible.isNotEmpty) _selectAvailable(visible);
-        if (trialOn && (selectedSku == null || !_validTrial(selectedSku!))) {
-          trialOn = false;
-          _activeTrialSkuId = null;
+        final offerId = _trialSlot?.trial?.productId;
+        if (offerId != null &&
+            !_trialCandidates.any(
+              (sku) => activeTrialFor(sku)?.productId == offerId,
+            )) {
+          _trialSlot = null;
+        }
+        trialInvalid = false;
+        if (visible.isNotEmpty && activeTrialFor(selectedSku) == null) {
+          _selectAvailable(visible);
         }
         if (!_hasShownProducts) errorMessage = storeUnavailableMessage;
         _useConfig(candidate);
@@ -373,8 +412,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     products = const {};
     _hasShownProducts = false;
     _offlinePreviewActive = true;
-    trialOn = false;
-    _activeTrialSkuId = null;
+    _trialSlot = null;
     trialInvalid = false;
     _selectAvailable(fallback.skus);
     if (!identical(config, fallback)) _useConfig(fallback);
@@ -473,9 +511,8 @@ class SubscriptionDisplayController extends ChangeNotifier {
     if ((isLoading && !showOfflineFallback) ||
         isVerifying ||
         selectedId == id ||
-        !(showOfflineFallback ? config!.skus : availableSkus).any(
-          (sku) => sku.productId == id,
-        )) {
+        !(config?.skus.any((sku) => sku.productId == id && canSelectSku(sku)) ??
+            false)) {
       return;
     }
     selectedId = id;
@@ -484,17 +521,18 @@ class SubscriptionDisplayController extends ChangeNotifier {
     _notify();
   }
 
-  void toggleTrial(bool value) {
-    if (isLoading || isVerifying) return;
+  Future<void> toggleTrial(bool value) async {
+    if ((isLoading && !previewConfiguredSkus) || isVerifying) return;
     if (!value) {
-      trialOn = false;
-      _activeTrialSkuId = null;
+      _trialSlot = null;
       trialInvalid = false;
       errorMessage = null;
       _notify();
       return;
     }
-    final candidates = availableSkus.where(_validTrial).toList(growable: false);
+    final linked = _trialCandidates;
+    final quoted = previewConfiguredSkus ? linked.where(_validTrial) : linked;
+    final candidates = quoted.isEmpty ? linked : quoted;
     if (candidates.isEmpty) {
       errorMessage = 'This trial is currently unavailable.';
       _notify();
@@ -505,11 +543,15 @@ class SubscriptionDisplayController extends ChangeNotifier {
       orElse: () => candidates.first,
     );
     selectedId = candidate.productId;
-    _activeTrialSkuId = candidate.productId;
-    trialOn = true;
+    _trialSlot = candidate;
     trialInvalid = false;
     errorMessage = null;
-    _notify();
+    if (previewConfiguredSkus && !isLoading && !_validTrial(candidate)) {
+      // Recheck a missing offer on explicit opt-in, without launching checkout.
+      await load();
+    } else {
+      _notify();
+    }
   }
 
   /// Called immediately before StoreKit purchase, after any account challenge.
@@ -518,9 +560,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     final previous = selectedCard;
     if (!canPurchase || previous == null) return null;
     final purchasingLinkedTrial =
-        trialOn &&
-        _activeTrialSkuId == previous.sku.productId &&
-        previous.sku.trial?.productId == previous.product.id;
+        activeTrialFor(previous.sku)?.productId == previous.product.id;
     isVerifying = true;
     final cycle = ++_cycle;
     _notify();

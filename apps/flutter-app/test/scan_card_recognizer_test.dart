@@ -136,6 +136,32 @@ void main() {
     },
   );
 
+  test(
+    'packed Android masks still find a valid card after a higher scored empty mask',
+    () async {
+      messenger.setMockMethodCallHandler(modelChannel, (call) async {
+        final bits = Uint8List(2 * 640 * 640 ~/ 8);
+        for (var y = 10; y < 50; y++) {
+          for (var x = 10; x < 30; x++) {
+            final index = 640 * 640 + y * 640 + x;
+            bits[index >> 3] |= 1 << (index & 7);
+          }
+        }
+        return {
+          'dets': Float32List.fromList([0, 0, 40, 60, .99, 10, 10, 30, 50, .8]),
+          'dets_shape': [1, 2, 5],
+          'mask_bits': bits,
+          'masks_shape': [1, 2, 640, 640],
+        };
+      });
+      final result = await createScanCardRecognizer(
+        textRecognizer: textRecognizer,
+      ).process(Uint8List.fromList([1, 2, 3]));
+      expect(result.diagnostics['detection_score'], closeTo(.8, .00001));
+      expect(result.cardImageBytes, [7, 8, 9]);
+    },
+  );
+
   test('OCR failure keeps the pHash result and omits OCR text', () async {
     textRecognizer.failure = StateError('OCR unavailable');
 
