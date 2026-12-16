@@ -198,7 +198,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
     final useUpdatedSheetUi = widget.sheet && useUpdatedSkuUi;
     final selectedCard = display?.selectedCard;
     final showOfflineFallback = display?.showOfflineFallback ?? false;
-    final showConfiguredCards = _play && display?.config?.configId != null;
+    final showConfiguredCards =
+        _play &&
+        (display?.config?.configId != null ||
+            display?.config?.isLocalFallback == true);
     final visibleSkus = showConfiguredCards || showOfflineFallback
         ? display!.config!.skus
         : display?.availableSkus ?? const <SubscriptionDisplaySku>[];
@@ -206,7 +209,9 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
     if (_play &&
         selectedCard == null &&
         display?.activeTrialFor(display.selectedSku) != null) {
-      purchaseLabel = 'Trial unavailable on Google Play';
+      purchaseLabel = loading
+          ? 'Checking Google Play...'
+          : 'Trial unavailable on Google Play';
     } else if (showOfflineFallback) {
       if (_play) {
         purchaseLabel = 'Plans unavailable';
@@ -235,7 +240,10 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
     final playDisclosure = [
       if (_play && playPolicy?.legacyFree == true)
         'Your existing free features stay available without a subscription.',
-      if (_play && selectedCard != null && !selectedCard.copy.autoBillingNote)
+      if (_play &&
+          selectedCard != null &&
+          !selectedCard.copy.autoBillingNote &&
+          billingNote.trim().isNotEmpty)
         selectedCard.product.billingSummary,
     ].join('\n');
     final showTrialSwitch = display?.showTrialSwitch ?? false;

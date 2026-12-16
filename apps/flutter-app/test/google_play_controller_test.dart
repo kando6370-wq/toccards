@@ -63,9 +63,16 @@ class _Auth extends AuthController {
   Future<void> retryStartup() async {} // Refreshing Profile keeps the same signed-in owner.
 }
 
+const _devLifetime = {
+  'product_id': 'cardaidev1.lifetime',
+  'base_plan_id': '',
+  'offer_id': 'lifetime',
+};
+
 class _Billing extends InAppPurchasePlatform {
   final events = StreamController<List<PurchaseDetails>>.broadcast();
   int micros = 4990000;
+  int? lifetimeMicros;
   String productId = 'premium';
   final periods = <String, String>{};
   final queried = <Set<String>>[];
@@ -111,7 +118,25 @@ class _Billing extends InAppPurchasePlatform {
           ],
     );
     return ProductDetailsResponse(
-      productDetails: GooglePlayProductDetails.fromProductDetails(details),
+      productDetails: [
+        ...GooglePlayProductDetails.fromProductDetails(details),
+        if (lifetimeMicros case final price?
+            when ids.contains(_devLifetime['product_id']))
+          ...GooglePlayProductDetails.fromProductDetails(
+            ProductDetailsWrapper(
+              description: 'Unlock once',
+              name: 'Card AI Dev Lifetime',
+              productId: _devLifetime['product_id']!,
+              productType: ProductType.inapp,
+              title: 'Card AI Dev Lifetime (card dev)',
+              oneTimePurchaseOfferDetails: OneTimePurchaseOfferDetailsWrapper(
+                formattedPrice: 'USD ${(price / 1000000).toStringAsFixed(2)}',
+                priceAmountMicros: price,
+                priceCurrencyCode: 'USD',
+              ),
+            ),
+          ),
+      ],
       notFoundIDs: [],
     );
   }
@@ -140,6 +165,7 @@ class _Server implements HttpClientAdapter {
   int? verifiedBuild;
   int performanceReads = 0;
   final catalogs = <String>[];
+  final checkouts = <String>[];
   final admitted = <Map<String, String>>[];
   int verifications = 0, acknowledgements = 0;
   final grants = <Object?, bool>{};
@@ -211,6 +237,9 @@ class _Server implements HttpClientAdapter {
     } else if (options.path.startsWith('/google-play/catalog')) {
       final placement = options.uri.queryParameters['placement']!;
       catalogs.add(placement);
+      if (options.uri.queryParameters['checkout'] == '1') {
+        checkouts.add(placement);
+      }
       if (placement == unavailablePlacement) {
         return ResponseBody.fromString('', 503);
       }
@@ -304,6 +333,7 @@ void main() {
   late _Server server;
   late _RevenueSink sink;
   late List<PurchaseDetails> owned;
+  Completer<void>? holdInventory;
   var storeAvailable = true;
   setUp(() {
     PackageInfo.setMockInitialValues(
@@ -319,6 +349,7 @@ void main() {
     server = _Server();
     sink = _RevenueSink();
     owned = [];
+    holdInventory = null;
     storeAvailable = true;
     final dio = Dio(BaseOptions(baseUrl: 'https://fixture.invalid/api/v1'))
       ..httpClientAdapter = server;
@@ -343,7 +374,11 @@ void main() {
         ),
         playOwnedPurchasesProvider.overrideWithValue(() async {
           if (!storeAvailable) throw Exception('Billing unavailable');
-          return owned;
+          final snapshot = owned;
+          final hold = holdInventory;
+          holdInventory = null;
+          if (hold != null) await hold.future;
+          return snapshot;
         }),
         playSingularRevenueProvider.overrideWithValue(
           SubscriptionRevenueReporter(
@@ -488,7 +523,7 @@ void main() {
   }
   for (final sheet in [false, true]) {
     testWidgets(
-      'unconfigured Play placement sells only its weekly and yearly defaults: sheet=$sheet',
+      'unconfigured Play keeps Lifetime visible without a quote and defaults to Yearly: sheet=$sheet',
       (tester) async {
         server.pagePublished = server.modalPublished = false;
         server.admitted.add({
@@ -510,10 +545,17 @@ void main() {
         final router = await openRoute(tester);
         router.go(sheet ? '/subscription?presentation=sheet' : '/subscription');
         await tester.pumpAndSettle();
-        expect(billing.queried.last, {'cardai.dev'});
+        expect(billing.queried.last, {'cardai.dev', 'cardaidev1.lifetime'});
         expect(find.text('Weekly'), findsOneWidget);
         expect(find.text('Yearly'), findsOneWidget);
-        expect(find.text('Lifetime'), findsNothing);
+        expect(find.text('Lifetime'), findsOneWidget);
+        final missing = find.byKey(
+          const Key(
+            'subscription-offline-product-cardaidev1.lifetime//lifetime',
+          ),
+        );
+        expect(tester.widget<InkWell>(missing).onTap, isNull);
+        expect(find.text('Price unavailable'), findsOneWidget);
         final checkout = find.byKey(const Key('subscription-purchase-button'));
         await tester.ensureVisible(checkout);
         expect(tester.widget<FilledButton>(checkout).onPressed, isNotNull);
@@ -529,21 +571,94 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
+
+    testWidgets(
+      'Play fallback buys Lifetime once without a renewal token: sheet=$sheet',
+      (tester) async {
+        server.pagePublished = server.modalPublished = false;
+        server.admitted.add(_devLifetime);
+        billing.productId = 'cardai.dev';
+        billing.offer = null;
+        billing.basePlans = [
+          'cardai-dev-weekly-auto-v2',
+          'cardai-dev-yearly-auto-v2',
+        ];
+        billing.periods.addAll({
+          'cardai-dev-weekly-auto-v2': 'P1W',
+          'cardai-dev-yearly-auto-v2': 'P1Y',
+        });
+        billing.lifetimeMicros = 79990000;
+        await openRoute(
+          tester,
+          sheet ? '/subscription?presentation=sheet' : '/subscription',
+        );
+        expect(find.text('Weekly'), findsOneWidget);
+        expect(find.text('Yearly'), findsOneWidget);
+        expect(find.text('Lifetime'), findsOneWidget);
+        expect(find.text('Price unavailable'), findsNothing);
+        expect(find.textContaining('every 1 year'), findsOneWidget);
+        final lifetime = find.byKey(
+          const Key(
+            'subscription-config-product-cardaidev1.lifetime//lifetime',
+          ),
+        );
+        await tester.ensureVisible(lifetime);
+        await tester.tap(lifetime);
+        await tester.pumpAndSettle();
+        expect(find.text('Lifetime'), findsOneWidget);
+        expect(find.text('USD 79.99, one-time purchase.'), findsOneWidget);
+        expect(find.text('BUY NOW'), findsOneWidget);
+        final checkout = find.byKey(const Key('subscription-purchase-button'));
+        await tester.ensureVisible(checkout);
+        await tester.tap(checkout);
+        for (var i = 0; i < 10 && billing.launched == null; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(server.checkouts, [sheet ? 'modal' : 'page']);
+        expect(billing.launched?.productDetails.id, 'cardaidev1.lifetime');
+        expect(billing.launched?.offerToken, isNull);
+        expect(billing.launched?.applicationUserName, 'owner-ref');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
   }
 
   test(
-    'prod and dev defaults use their own subscription and offerless base plans',
+    'Lifetime checkout rejects a missing or changed buy option and price',
+    () async {
+      final play = await controller();
+      server.pagePublished = false;
+      server.admitted.add(_devLifetime);
+      billing.lifetimeMicros = 79990000;
+      const page = SubscriptionPageType.page;
+      final choice = (await play.choices(page)).choices.single;
+      expect(choice.key, 'cardaidev1.lifetime//lifetime');
+      server.admitted.clear();
+      expect(await play.buy(page, choice), isFalse);
+      server.admitted.add({..._devLifetime, 'offer_id': 'another'});
+      expect(await play.buy(page, choice), isFalse);
+      server.admitted.add(_devLifetime);
+      billing.lifetimeMicros = 89990000;
+      expect(await play.buy(page, choice), isFalse);
+      expect(billing.launched, isNull);
+    },
+  );
+
+  test(
+    'prod and dev defaults use their own two base plans and Lifetime buy option',
     () {
-      for (final (env, product, bases) in [
+      for (final (env, product, bases, lifetime) in [
         (
           AppEnvironment.production,
           'cardai.pro',
           ['cardai-weekly', 'cardai-yearly'],
+          'cardai.lifetime',
         ),
         (
           AppEnvironment.test,
           'cardai.dev',
           ['cardai-dev-weekly-auto-v2', 'cardai-dev-yearly-auto-v2'],
+          'cardaidev1.lifetime',
         ),
       ]) {
         final plans = (playFallbackConfig(env)['plans'] as List).cast<Map>();
@@ -551,6 +666,7 @@ void main() {
           plans.map((p) => [p['product_id'], p['base_plan_id'], p['offer_id']]),
           [
             for (final base in bases) [product, base, ''],
+            [lifetime, '', 'lifetime'],
           ],
         );
       }
@@ -593,6 +709,7 @@ void main() {
       billing.periods['cardai-dev-weekly-auto-v2'] = 'P1W';
       await openRoute(tester, '/subscription');
       expect(find.text('Monthly'), findsOneWidget);
+      expect(find.text('Lifetime'), findsNothing);
       expect(find.text('Price unavailable'), findsOneWidget);
       expect(find.text('Weekly'), findsNothing);
       final button = find.byKey(const Key('subscription-purchase-button'));
@@ -603,6 +720,7 @@ void main() {
       await tester.tap(retry);
       await tester.pumpAndSettle();
       expect(find.text('Weekly'), findsOneWidget);
+      expect(find.text('Lifetime'), findsOneWidget);
       expect(find.text('Monthly'), findsNothing);
       expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
       expect(billing.launched, isNull);
@@ -688,6 +806,11 @@ void main() {
           findsNothing,
           reason:
               'An intentionally empty operator note must leave no line above checkout.',
+        );
+        expect(
+          find.textContaining('until canceled'),
+          findsNothing,
+          reason: 'A blank custom note must not move the summary below checkout.',
         );
         final toggle = find.byKey(const Key('subscription-trial-switch'));
         final thumb = find.descendant(
@@ -789,6 +912,7 @@ void main() {
           find.byKey(const Key('subscription-billing-summary')),
           findsNothing,
         );
+        expect(find.textContaining('until canceled'), findsNothing);
         if (sheet) {
           await tester.tap(thumb);
           await tester.pumpAndSettle();
@@ -802,6 +926,48 @@ void main() {
           billing.launched?.offerToken,
           sheet ? 'trial-token' : baseOffer.offerIdToken,
         );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
+      'Play purchase verification survives a concurrent foreground refresh: sheet=$sheet',
+      (tester) async {
+        final router = await openRoute(tester);
+        final result = router.push<SubscriptionPaywallResult>(location);
+        await tester.pumpAndSettle();
+        final checkout = find.byKey(const Key('subscription-purchase-button'));
+        await tester.ensureVisible(checkout);
+        await tester.tap(checkout);
+        for (var i = 0; i < 10 && billing.launched == null; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(billing.launched, isNotNull);
+        final hold = holdInventory = Completer<void>();
+        owned = [purchase(PurchaseStatus.purchased)];
+        billing.events.add(owned);
+        for (var i = 0; i < 10 && holdInventory != null; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(holdInventory, isNull);
+        final resume = container
+            .read(playPolicyProvider.notifier)
+            .refresh(verify: true);
+        expect(container.read(playPolicyProvider).current?.premium, isFalse);
+        hold.complete();
+        await tester.pumpAndSettle();
+        await resume;
+        expect(container.read(playPolicyProvider).current?.premium, isTrue);
+        final state = container.read(subscriptionControllerProvider);
+        expect(state.errorMessage, isNull);
+        expect(state.resultEvent, SubscriptionResultEvent.purchaseSuccess);
+        expect(state.resultEventCount, 1);
+        expect(find.byType(SubscriptionPage), findsNothing);
+        if (sheet) {
+          expect(await result, SubscriptionPaywallResult.premiumUnlocked);
+        } else {
+          expect(find.byType(SubscriptionSuccessPage), findsOneWidget);
+        }
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
@@ -910,8 +1076,8 @@ void main() {
       expect(find.text('Choose Your Plan'), findsOneWidget);
       expect(find.text('Yearly'), findsOneWidget);
       expect(find.text('Weekly'), findsOneWidget);
-      expect(find.text('Lifetime'), findsNothing);
-      expect(find.text('Price unavailable'), findsNWidgets(2));
+      expect(find.text('Lifetime'), findsOneWidget);
+      expect(find.text('Price unavailable'), findsNWidgets(3));
       expect(
         tester
             .widget<FilledButton>(
@@ -995,7 +1161,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Weekly'), findsOneWidget);
         expect(find.text('Yearly'), findsOneWidget);
-        expect(find.text('Price unavailable'), findsNWidgets(2));
+        expect(find.text('Lifetime'), findsOneWidget);
+        expect(find.text('Price unavailable'), findsNWidgets(3));
         expect(find.text('Restore'), findsOneWidget);
         expect(
           tester
@@ -1377,6 +1544,36 @@ void main() {
         display.toggleTrial(false);
         expect(display.showTrialSwitch, isTrue);
         expect(display.selectedCard?.product.id, 'premium/weekly/');
+        final hold = billing.holdNextQuote = Completer<void>();
+        final pendingTrial = display.toggleTrial(true);
+        await pumpEventQueue();
+        expect(billing.holdNextQuote, isNull);
+        expect(display.canPurchase, isFalse);
+        await display.toggleTrial(false);
+        hold.complete();
+        await pendingTrial;
+        expect(display.trialOn, isFalse);
+        expect(display.selectedCard?.product.id, 'premium/weekly/');
+        billing.storeOffers = [quote('weekly', 'trial', free: true)];
+        await display.toggleTrial(true);
+        expect(
+          display.selectedCard?.product.id,
+          'premium/weekly/trial',
+          reason: 'A newly eligible trial includes its own renewal price.',
+        );
+        expect(display.showOfflineFallback, isFalse);
+        expect(display.canPurchase, isTrue);
+        final trialOnly =
+            display.selectedCard!.product.product.storeData as PlayChoice;
+        expect(await play.buy(placement, trialOnly), isTrue);
+        expect(billing.launched?.offerToken, 'token-weekly-trial');
+        display.toggleTrial(false);
+        expect(display.canPurchase, isFalse);
+        billing.storeOffers = [
+          quote('weekly', null),
+          quote('weekly-plus', null),
+          quote('weekly-plus', 'trial', free: true),
+        ];
         configure('weekly/', 'weekly/trial', secondTrial: true);
         await display.load(refreshConfig: true);
         display.toggleTrial(true);
@@ -1440,6 +1637,26 @@ void main() {
       },
     );
   }
+  test(
+    'a newer empty Play inventory supersedes an in-flight paid snapshot',
+    () async {
+      final play = await controller();
+      final result = play.events.first;
+      final hold = holdInventory = Completer<void>();
+      owned = [purchase(PurchaseStatus.purchased)];
+      billing.events.add(owned);
+      await pumpEventQueue();
+      expect(holdInventory, isNull);
+      owned = [];
+      final resume = play.refresh(verify: true);
+      hold.complete();
+      await resume;
+      expect(server.verifications, 1);
+      expect(await result, 'Purchase synced');
+      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+    },
+  );
+
   test(
     'an unverifiable Play purchase grants no access on purchase or restore',
     () async {
@@ -1547,7 +1764,11 @@ void main() {
       addTearDown(other.dispose);
       await other.load();
       expect(other.config?.isLocalFallback, isTrue);
-      expect(other.config?.skus.map((s) => s.copy.name), ['Weekly', 'Yearly']);
+      expect(other.config?.skus.map((s) => s.copy.name), [
+        'Weekly',
+        'Yearly',
+        'Lifetime',
+      ]);
     },
   );
 

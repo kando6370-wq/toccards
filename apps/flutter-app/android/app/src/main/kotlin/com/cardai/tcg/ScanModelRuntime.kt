@@ -28,13 +28,14 @@ class ScanModelRuntime(
                 return@setMethodCallHandler
             }
             val tensor = call.argument<FloatArray>("tensor")
-            if (tensor == null) {
-                result.error("invalid_model_input", "A float tensor is required.", null)
+            val threshold = call.argument<Double>("mask_threshold")
+            if (tensor == null || threshold == null) {
+                result.error("invalid_model_input", "A tensor and mask threshold are required.", null)
                 return@setMethodCallHandler
             }
             executor.execute {
                 try {
-                    val output = runDetection(tensor)
+                    val output = runDetection(tensor, threshold)
                     mainHandler.post { result.success(output) }
                 } catch (error: Throwable) {
                     mainHandler.post {
@@ -49,7 +50,7 @@ class ScanModelRuntime(
         }
     }
 
-    private fun runDetection(tensor: FloatArray): Map<String, Any> {
+    private fun runDetection(tensor: FloatArray, threshold: Double): Map<String, Any> {
         require(tensor.size == DETECTION_ELEMENTS) { "Invalid detection tensor size." }
         val session = detectionSession ?: createSession(DETECTION_MODEL).also {
             detectionSession = it
@@ -61,11 +62,16 @@ class ScanModelRuntime(
         ).use { input ->
             session.run(mapOf("input" to input)).use { outputs ->
                 val detections = outputs.get("dets").orElseThrow()
-                val masks = outputs.get("masks").orElseThrow()
+                val masks = outputs.get("masks").orElseThrow() as OnnxTensor
+                // getFloatBuffer copies the entire ORT tensor onto the Java heap.
+                // Leave at least half the heap for the camera, OCR and channel buffers.
+                check(masks.info.numElements * Float.SIZE_BYTES <= Runtime.getRuntime().maxMemory() / 2) {
+                    "Keep one card fully visible inside the frame and try again."
+                }
                 return mapOf(
                     "dets" to floatValues(detections),
                     "dets_shape" to shape(detections),
-                    "masks" to floatValues(masks),
+                    "mask_bits" to packScanMaskBits(masks.floatBuffer, threshold),
                     "masks_shape" to shape(masks),
                 )
             }
@@ -103,4 +109,18 @@ class ScanModelRuntime(
         const val DETECTION_MODEL = "models/rtmdet_ins_tiny_card_640_fp16.ort"
         const val DETECTION_ELEMENTS = 3 * 640 * 640
     }
+}
+
+// Dart only tests each pixel against this threshold. Pack every candidate before
+// MethodChannel makes its serialization copies, including masks after the best score.
+internal fun packScanMaskBits(values: FloatBuffer, threshold: Double): ByteArray {
+    val bits = ByteArray((values.remaining() + 7) / 8)
+    for (index in bits.indices) {
+        var byte = 0
+        for (bit in 0 until minOf(8, values.remaining())) {
+            if (values.get() >= threshold) byte = byte or (1 shl bit)
+        }
+        bits[index] = byte.toByte()
+    }
+    return bits
 }

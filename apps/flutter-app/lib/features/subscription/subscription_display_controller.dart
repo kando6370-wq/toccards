@@ -92,7 +92,13 @@ class SubscriptionDisplayController extends ChangeNotifier {
       availableSkus.isEmpty &&
       !_hasShownProducts;
   List<SubscriptionDisplaySku> get availableSkus {
-    final matches = config?.skus.where((sku) => products[sku.productId]?.type == sku.type);
+    final matches = config?.skus.where(
+      (sku) =>
+          products[sku.productId]?.type == sku.type ||
+          (previewConfiguredSkus &&
+              activeTrialFor(sku) != null &&
+              _validTrial(sku)),
+    );
     if (matches == null) return const [];
     return (previewConfiguredSkus ? matches.take(3) : matches).toList(growable: false);
   }
@@ -104,12 +110,17 @@ class SubscriptionDisplayController extends ChangeNotifier {
   }
 
   bool _validTrial(SubscriptionDisplaySku sku) {
-    final source = products[sku.productId];
     final target = products[sku.trial?.productId];
-    return config?.trialEnabled == true &&
-        source != null &&
-        target != null &&
-        source.matchesTrial(target);
+    if (config?.trialEnabled != true || target == null) return false;
+    final source = products[sku.productId];
+    if (source != null) return source.matchesTrial(target);
+    // A Play trial includes its own renewal phase and checkout token.
+    return previewConfiguredSkus &&
+        sku.type == DisplayProductType.subscription &&
+        target.product.store == SubscriptionStore.googlePlay &&
+        target.type == DisplayProductType.subscription &&
+        target.canUseTrial &&
+        isLinkedPlayOffer(sku.productId, target.id);
   }
 
   bool get trialOn => _trialSlot != null;
@@ -153,7 +164,9 @@ class SubscriptionDisplayController extends ChangeNotifier {
     if (product == null || (!linked && product.type != sku.type)) return null;
     final copy = product.useNeutralCopy
         ? const SubscriptionCopy(name: 'Premium')
-        : config!.isLocalFallback && product.product.store == SubscriptionStore.googlePlay
+        : config!.isLocalFallback &&
+              product.product.store == SubscriptionStore.googlePlay &&
+              product.type == DisplayProductType.subscription
         ? SubscriptionCopy(name: product.product.title)
         : linked
         ? sku.trial!.copy
@@ -508,7 +521,7 @@ class SubscriptionDisplayController extends ChangeNotifier {
     _notify();
   }
 
-  void toggleTrial(bool value) {
+  Future<void> toggleTrial(bool value) async {
     if ((isLoading && !previewConfiguredSkus) || isVerifying) return;
     if (!value) {
       _trialSlot = null;
@@ -517,10 +530,9 @@ class SubscriptionDisplayController extends ChangeNotifier {
       _notify();
       return;
     }
-    final quoted = availableSkus.where(_validTrial);
-    final candidates = previewConfiguredSkus && quoted.isEmpty
-        ? _trialCandidates
-        : quoted;
+    final linked = _trialCandidates;
+    final quoted = previewConfiguredSkus ? linked.where(_validTrial) : linked;
+    final candidates = quoted.isEmpty ? linked : quoted;
     if (candidates.isEmpty) {
       errorMessage = 'This trial is currently unavailable.';
       _notify();
@@ -534,7 +546,12 @@ class SubscriptionDisplayController extends ChangeNotifier {
     _trialSlot = candidate;
     trialInvalid = false;
     errorMessage = null;
-    _notify();
+    if (previewConfiguredSkus && !isLoading && !_validTrial(candidate)) {
+      // Recheck a missing offer on explicit opt-in, without launching checkout.
+      await load();
+    } else {
+      _notify();
+    }
   }
 
   /// Called immediately before StoreKit purchase, after any account challenge.
