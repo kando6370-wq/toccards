@@ -6,12 +6,20 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.nio.FloatBuffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScanImageDecodeTest {
+    @Test
+    fun channelMasksKeepThresholdAndCandidateOffsetsWithoutFloatCopies() {
+        val pixels = FloatBuffer.wrap(floatArrayOf(0.5f, 0.49f, 0f, 0f, 0f, 0f, 0f, 1f, 1f))
+        assertArrayEquals(byteArrayOf(0x81.toByte(), 1), packScanMaskBits(pixels, 0.5))
+    }
+
     @Test
     fun largePhotosAreSampledBeforeRotationAndCameraSizedPhotosKeepTheirCoordinates() {
         val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir

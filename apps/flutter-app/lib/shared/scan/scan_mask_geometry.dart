@@ -21,7 +21,7 @@ class ScanMaskQuad {
 }
 
 ScanMaskQuad? fitScanMaskQuad(
-  Float32List masks, {
+  List<num> masks, {
   required int maskOffset,
   required int maskRows,
   required int maskCols,
@@ -44,7 +44,10 @@ ScanMaskQuad? fitScanMaskQuad(
     final sourceRow = maskOffset + y * maskCols;
     final targetRow = y * resizedWidth;
     for (var x = 0; x < resizedWidth; x += 1) {
-      if (masks[sourceRow + x] >= threshold) {
+      final index = sourceRow + x;
+      if (masks is Uint8List
+          ? (masks[index >> 3] & (1 << (index & 7))) != 0
+          : masks[index] >= threshold) {
         binary[targetRow + x] = 1;
       }
     }

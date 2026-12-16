@@ -333,6 +333,7 @@ void main() {
   late _Server server;
   late _RevenueSink sink;
   late List<PurchaseDetails> owned;
+  Completer<void>? holdInventory;
   var storeAvailable = true;
   setUp(() {
     PackageInfo.setMockInitialValues(
@@ -348,6 +349,7 @@ void main() {
     server = _Server();
     sink = _RevenueSink();
     owned = [];
+    holdInventory = null;
     storeAvailable = true;
     final dio = Dio(BaseOptions(baseUrl: 'https://fixture.invalid/api/v1'))
       ..httpClientAdapter = server;
@@ -372,7 +374,11 @@ void main() {
         ),
         playOwnedPurchasesProvider.overrideWithValue(() async {
           if (!storeAvailable) throw Exception('Billing unavailable');
-          return owned;
+          final snapshot = owned;
+          final hold = holdInventory;
+          holdInventory = null;
+          if (hold != null) await hold.future;
+          return snapshot;
         }),
         playSingularRevenueProvider.overrideWithValue(
           SubscriptionRevenueReporter(
@@ -801,6 +807,11 @@ void main() {
           reason:
               'An intentionally empty operator note must leave no line above checkout.',
         );
+        expect(
+          find.textContaining('until canceled'),
+          findsNothing,
+          reason: 'A blank custom note must not move the summary below checkout.',
+        );
         final toggle = find.byKey(const Key('subscription-trial-switch'));
         final thumb = find.descendant(
           of: toggle,
@@ -901,6 +912,7 @@ void main() {
           find.byKey(const Key('subscription-billing-summary')),
           findsNothing,
         );
+        expect(find.textContaining('until canceled'), findsNothing);
         if (sheet) {
           await tester.tap(thumb);
           await tester.pumpAndSettle();
@@ -914,6 +926,48 @@ void main() {
           billing.launched?.offerToken,
           sheet ? 'trial-token' : baseOffer.offerIdToken,
         );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
+      'Play purchase verification survives a concurrent foreground refresh: sheet=$sheet',
+      (tester) async {
+        final router = await openRoute(tester);
+        final result = router.push<SubscriptionPaywallResult>(location);
+        await tester.pumpAndSettle();
+        final checkout = find.byKey(const Key('subscription-purchase-button'));
+        await tester.ensureVisible(checkout);
+        await tester.tap(checkout);
+        for (var i = 0; i < 10 && billing.launched == null; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(billing.launched, isNotNull);
+        final hold = holdInventory = Completer<void>();
+        owned = [purchase(PurchaseStatus.purchased)];
+        billing.events.add(owned);
+        for (var i = 0; i < 10 && holdInventory != null; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(holdInventory, isNull);
+        final resume = container
+            .read(playPolicyProvider.notifier)
+            .refresh(verify: true);
+        expect(container.read(playPolicyProvider).current?.premium, isFalse);
+        hold.complete();
+        await tester.pumpAndSettle();
+        await resume;
+        expect(container.read(playPolicyProvider).current?.premium, isTrue);
+        final state = container.read(subscriptionControllerProvider);
+        expect(state.errorMessage, isNull);
+        expect(state.resultEvent, SubscriptionResultEvent.purchaseSuccess);
+        expect(state.resultEventCount, 1);
+        expect(find.byType(SubscriptionPage), findsNothing);
+        if (sheet) {
+          expect(await result, SubscriptionPaywallResult.premiumUnlocked);
+        } else {
+          expect(find.byType(SubscriptionSuccessPage), findsOneWidget);
+        }
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
@@ -1490,6 +1544,36 @@ void main() {
         display.toggleTrial(false);
         expect(display.showTrialSwitch, isTrue);
         expect(display.selectedCard?.product.id, 'premium/weekly/');
+        final hold = billing.holdNextQuote = Completer<void>();
+        final pendingTrial = display.toggleTrial(true);
+        await pumpEventQueue();
+        expect(billing.holdNextQuote, isNull);
+        expect(display.canPurchase, isFalse);
+        await display.toggleTrial(false);
+        hold.complete();
+        await pendingTrial;
+        expect(display.trialOn, isFalse);
+        expect(display.selectedCard?.product.id, 'premium/weekly/');
+        billing.storeOffers = [quote('weekly', 'trial', free: true)];
+        await display.toggleTrial(true);
+        expect(
+          display.selectedCard?.product.id,
+          'premium/weekly/trial',
+          reason: 'A newly eligible trial includes its own renewal price.',
+        );
+        expect(display.showOfflineFallback, isFalse);
+        expect(display.canPurchase, isTrue);
+        final trialOnly =
+            display.selectedCard!.product.product.storeData as PlayChoice;
+        expect(await play.buy(placement, trialOnly), isTrue);
+        expect(billing.launched?.offerToken, 'token-weekly-trial');
+        display.toggleTrial(false);
+        expect(display.canPurchase, isFalse);
+        billing.storeOffers = [
+          quote('weekly', null),
+          quote('weekly-plus', null),
+          quote('weekly-plus', 'trial', free: true),
+        ];
         configure('weekly/', 'weekly/trial', secondTrial: true);
         await display.load(refreshConfig: true);
         display.toggleTrial(true);
@@ -1553,6 +1637,26 @@ void main() {
       },
     );
   }
+  test(
+    'a newer empty Play inventory supersedes an in-flight paid snapshot',
+    () async {
+      final play = await controller();
+      final result = play.events.first;
+      final hold = holdInventory = Completer<void>();
+      owned = [purchase(PurchaseStatus.purchased)];
+      billing.events.add(owned);
+      await pumpEventQueue();
+      expect(holdInventory, isNull);
+      owned = [];
+      final resume = play.refresh(verify: true);
+      hold.complete();
+      await resume;
+      expect(server.verifications, 1);
+      expect(await result, 'Purchase synced');
+      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+    },
+  );
+
   test(
     'an unverifiable Play purchase grants no access on purchase or restore',
     () async {

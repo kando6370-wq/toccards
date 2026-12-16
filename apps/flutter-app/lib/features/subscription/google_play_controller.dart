@@ -266,7 +266,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
   final _events = StreamController<String>.broadcast();
   Stream<String> get events => _events.stream;
   int _generation = 0;
-  int _refreshRequest = 0;
+  late Future<PlayPolicy> _latestRefresh;
   String? _boundSession;
   Timer? _expiry;
   int? _reportingGeneration;
@@ -647,25 +647,33 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
     }
   }
 
-  Future<PlayPolicy> _refreshCurrent({bool verify = false}) async {
-    final session = _session,
-        generation = _generation,
-        request = ++_refreshRequest;
-    if (session?.platform != AppPlatform.android) return const PlayPolicy();
-    try {
-      final policy = await _queuePolicy(session!, generation, verify: verify);
-      if (generation != _generation || request != _refreshRequest) {
-        return const PlayPolicy();
+  Future<PlayPolicy> _refreshCurrent({bool verify = false}) {
+    final session = _session, generation = _generation;
+    if (session?.platform != AppPlatform.android) {
+      return Future.value(const PlayPolicy());
+    }
+    // Checkout and resume can overlap. Queue store reads independently but let
+    // superseded callers observe the newest result for this session only.
+    late final Future<PlayPolicy> current;
+    Future<PlayPolicy> refresh() async {
+      final PlayPolicy policy;
+      try {
+        policy = await _queuePolicy(session!, generation, verify: verify);
+      } catch (error, stack) {
+        if (generation != _generation) return const PlayPolicy();
+        if (!identical(current, _latestRefresh)) return _latestRefresh;
+        state = AsyncError(error, stack);
+        rethrow;
       }
+      if (generation != _generation) return const PlayPolicy();
+      if (!identical(current, _latestRefresh)) return _latestRefresh;
       state = AsyncData(policy);
       return policy;
-    } catch (error, stack) {
-      if (generation != _generation || request != _refreshRequest) {
-        return const PlayPolicy();
-      }
-      state = AsyncError(error, stack);
-      rethrow;
     }
+
+    current = refresh();
+    _latestRefresh = current;
+    return current;
   }
 
   Future<void> refresh({bool verify = false}) async {
