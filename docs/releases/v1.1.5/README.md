@@ -33,6 +33,8 @@ v1.1.4 已于 2026-11-26 原位归档。本版本承接自本日期起的新增�
 
 - [Google Play beta 内测版 1.0.8+235](05-delivery/google-play-beta-internal-235.md)记录 Android 已注册邮箱登录页修复的内测发布。
 
+- [Google Play 正式包内测版 1.0.9+243](05-delivery/google-play-internal-243.md)记录 [242 安装反馈](05-delivery/google-play-internal-242.md#install-feedback-242)对应的订阅布局与新售资格刷新修复。
+
 - 客户端、服务端与后台的本地实现、默认开关、双端回归和商业化验收见 [Google Play 订阅与对账](03-data-api/google-play.md)。
 
 - Android 搜索待收藏和扫描复核按可用宽度排列批量操作。小屏、字号、键盘和 iOS 对照用例见[小屏布局验证](05-delivery/android-compact-layout.md)。
