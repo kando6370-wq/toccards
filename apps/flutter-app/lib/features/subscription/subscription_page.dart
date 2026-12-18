@@ -33,6 +33,8 @@ const _benefits = [
   'Extended Price History',
 ];
 
+const _displayPlanMinHeight = 74.0;
+const _benefitSpacing = 4.0;
 const _subscriptionTopToastDuration = Duration(seconds: 5);
 
 const _subscriptionSheetBackgroundAsset =
@@ -552,6 +554,52 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
       ),
     );
 
+    Widget planList(List<Widget> Function(double planGap) plans) {
+      Widget list(double rowHeight, double sectionGap, double planGap) =>
+          SliverList.list(
+            children: [
+              for (final (index, label) in _benefits.indexed)
+                _BenefitRow(label, index: index, height: rowHeight),
+              SizedBox(height: sectionGap),
+              ...plans(planGap),
+            ],
+          );
+
+      final count = visibleSkus.length;
+      final fallback = display?.config?.isLocalFallback == true;
+      if (!_play || !fallback || count != 3 || showTrialSwitch) {
+        final gap = display == null
+            ? 18.0
+            : switch ((count, showTrialSwitch)) {
+                (3, true) => 5.0,
+                (3, false) => fallback ? 86.0 : 62.0,
+                (2, true) => 56.0,
+                (2, false) => 100.0,
+                _ => 16.0,
+              };
+        return list(50, gap, 20);
+      }
+
+      return SliverLayoutBuilder(
+        builder: (_, constraints) {
+          // The viewport already excludes the footer and safe areas. Reserve
+          // the cards first, then compress gaps and finally the benefit rows.
+          const minGap = 8.0;
+          final space =
+              constraints.viewportMainAxisExtent -
+              constraints.precedingScrollExtent -
+              count * _displayPlanMinHeight -
+              (_benefits.length - 1) * _benefitSpacing;
+          final rowHeight = ((space - (count + 1) * minGap) / _benefits.length)
+              .clamp(28.0, 50.0);
+          final gaps = space - rowHeight * _benefits.length;
+          final planGap = (gaps / (count + 1)).clamp(minGap, 20.0);
+          final sectionGap = (gaps - count * planGap).clamp(minGap, 86.0);
+          return list(rowHeight, sectionGap, planGap);
+        },
+      );
+    }
+
     final content = PopScope(
       canPop:
           !state.isRestoring &&
@@ -589,35 +637,20 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                   slivers: [
                     if (!pinTitle)
                       SliverToBoxAdapter(
-                        child: SizedBox(height: useUpdatedSkuUi ? 40 : 98),
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            useUpdatedSkuUi ? 40 : 98,
+                            20,
+                            useUpdatedSkuUi ? 16 : 24,
+                          ),
+                          child: planTitle,
+                        ),
                       ),
                     SliverPadding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
-                      sliver: SliverList.list(
-                        children: [
-                          if (!pinTitle) planTitle,
-                          if (!pinTitle)
-                            SizedBox(height: useUpdatedSkuUi ? 16 : 24),
-                          ..._benefits.indexed.map(
-                            (entry) => _BenefitRow(entry.$2, index: entry.$1),
-                          ),
-                          SizedBox(
-                            height: display == null
-                                ? 18
-                                : switch ((
-                                    visibleSkus.length,
-                                    showTrialSwitch,
-                                  )) {
-                                    (3, true) => 5,
-                                    (3, false) =>
-                                      display.config?.isLocalFallback == true
-                                          ? 86
-                                          : 62,
-                                    (2, true) => 56,
-                                    (2, false) => 100,
-                                    _ => 16,
-                                  },
-                          ),
+                      sliver: planList(
+                        (planGap) => [
                           if (display != null) ...[
                             if (showTrialSwitch)
                               Padding(
@@ -636,7 +669,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                             for (final sku in visibleSkus)
                               if (display.card(sku) case final card?)
                                 Padding(
-                                  padding: const EdgeInsets.only(bottom: 20),
+                                  padding: EdgeInsets.only(bottom: planGap),
                                   child: _ConfiguredPlanTile(
                                     card: card,
                                     selected:
@@ -655,7 +688,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
                               else if (showConfiguredCards ||
                                   showOfflineFallback)
                                 Padding(
-                                  padding: const EdgeInsets.only(bottom: 20),
+                                  padding: EdgeInsets.only(bottom: planGap),
                                   child: _OfflinePlanTile(
                                     sku: sku,
                                     trial: display.activeTrialFor(sku),
@@ -1970,15 +2003,18 @@ class _SubscriptionVideoBackgroundState
 }
 
 class _BenefitRow extends StatelessWidget {
-  const _BenefitRow(this.label, {required this.index});
+  const _BenefitRow(this.label, {required this.index, required this.height});
 
   final String label;
   final int index;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: index == _benefits.length - 1 ? 0 : 4),
+      padding: EdgeInsets.only(
+        bottom: index == _benefits.length - 1 ? 0 : _benefitSpacing,
+      ),
       child: ClipRRect(
         key: Key('subscription-benefit-$index'),
         borderRadius: BorderRadius.circular(8),
@@ -1986,8 +2022,11 @@ class _BenefitRow extends StatelessWidget {
           filter: ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
           child: Container(
             key: Key('subscription-benefit-$index-surface'),
-            height: 50,
-            padding: const EdgeInsets.all(13),
+            height: height,
+            padding: EdgeInsets.symmetric(
+              horizontal: 13,
+              vertical: (height - 24) / 2,
+            ),
             decoration: BoxDecoration(
               color: KandoColors.surface.withValues(alpha: 0.4),
               borderRadius: BorderRadius.circular(8),
@@ -2080,7 +2119,9 @@ class _OfflinePlanTile extends StatelessWidget {
             onTap: enabled ? onTap : null,
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              constraints: const BoxConstraints(minHeight: 74),
+              constraints: const BoxConstraints(
+                minHeight: _displayPlanMinHeight,
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
                 gradient: selected
@@ -2283,7 +2324,9 @@ class _ConfiguredPlanTile extends StatelessWidget {
             onTap: enabled ? onTap : null,
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              constraints: const BoxConstraints(minHeight: 74),
+              constraints: const BoxConstraints(
+                minHeight: _displayPlanMinHeight,
+              ),
               padding: EdgeInsets.symmetric(
                 horizontal: 16,
                 vertical: hasExtraLine ? 8 : 16,

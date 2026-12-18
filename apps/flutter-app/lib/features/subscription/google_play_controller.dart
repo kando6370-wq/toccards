@@ -290,7 +290,8 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
         session?.platform != AppPlatform.android) {
       return const PlayPolicy();
     }
-    return _queuePolicy(session!, generation);
+    _latestRefresh = _queuePolicy(session!, generation);
+    return _latestRefresh;
   }
 
   Future<PlayPolicy> _queuePolicy(
@@ -681,6 +682,21 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
       await _refreshCurrent(verify: verify);
     } on Exception {
       // Callers read the failed policy as unknown until the next refresh.
+    }
+  }
+
+  Future<void> prepareDisplayPolicy() async {
+    if (_policyLoad != null) {
+      // Resume refreshes both the policy and the page. Let the policy settle
+      // before it can invalidate the catalog request we are about to start.
+      await _latestRefresh;
+      return;
+    }
+    final policy = state.current;
+    if (policy == null) return;
+    if (policy.offlineEntitlement != null ||
+        (!policy.sales && !policy.premium && policy.verifiedBuild != null)) {
+      await refresh();
     }
   }
 
