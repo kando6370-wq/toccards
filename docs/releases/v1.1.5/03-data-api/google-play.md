@@ -155,7 +155,15 @@ Google 按完整订单号合并账务事件。订单时间取最近的成功退�
 
 Android 的 Firebase 收入使用 Play 与 Analytics 的自动集成。Flutter 的 Apple 手动收入通道继续只处理 App Store 交易。若选择 **Singular SDK** 作为 Google 首次付费的上报方，财务先核对该应用的现有自动导入，再在对应环境设置 `GOOGLE_PLAY_SINGULAR_SDK_FROM` 为 UTC 切换时间，例如 `2026-12-01T00:00:00Z`。默认关闭。时间只用于划分上报责任，实际启用日由运营确定。
 
-只有 Google 已验证的正式订单、已处理且大于零的金额，以及能由商店服务周期确定的首次付费，才会生成回执。已核实的免费试用转付费也可生成一次回执，即使两个订单倒序到达。商品准入提供事件名，事件键包含业务环境、商店、包名和完整订单号。当前 Android 账号下的一个安装负责交给 Singular，回执确认中断后由同一安装重试，另一台设备恢复购买不会重新发送。SDK 本地接收和供应商后台入账分别验收。续费及退款记录以服务端账本为准。
+正式收入只接受 Google 已验证的正式订单、已处理且大于零的金额，以及能由商店服务周期确定的首次付费。已核实的免费试用转付费也可生成一次回执，即使两个订单倒序到达。商品准入提供事件名，事件键包含业务环境、商店、包名和完整订单号。当前 Android 账号下的一个安装负责交给 Singular，回执确认中断后由同一安装重试，另一台设备恢复购买不会重新发送。SDK 本地接收和供应商后台入账分别验收。续费及退款记录以服务端账本为准。
+
+<a id="dev-beta-singular"></a>
+### dev 内测收入（2026-12-21）
+
+- **启用与停用。** 在 Singular 确认 beta 应用、测试设备和正式报表隔离后，仅在 kd201 私有环境中把 `GOOGLE_PLAY_SINGULAR_TEST_FROM` 设为本轮测试开始的 UTC 时间（ISO 8601，含 `Z`），使 API 重新加载配置。未设置或无效时关闭，清空并重新加载即可停用。不要为此设置或调整正式的 `GOOGLE_PLAY_SINGULAR_SDK_FROM`。无新增迁移，停用或回退保留原始订单和回执。
+- **范围与事件名。** 只有 `development:google_play:com.kando.kandoApp.beta` 下由 Google 判定为 `test`、扣款时间不早于上述时间的首笔正金额才可上报。免费阶段不发送收入，转付费仍须满足首扣证据。优先使用商品、基础方案及优惠精确匹配的后台 Singular 事件名。仅 `cardai.dev` 的两个长期准入普通方案没有配置时，周、年分别使用 `weekly_Google_Test`、`yearly_Google_Test`。测试回执的 `scope` 额外带 `:test`，不改业务账本、正式回执或 Apple 归因。
+- **交付。** 复用 V1 的 `singular_delivery` 与 `POST /entitlements/google/attribution`。没有可领回执时，最多即时核查一笔当前会话已验单、属于本付款空间且尚未对账的测试订单。报价和客户端自报金额不能作为收入。定时对账先写入时只读其已提交结果。Flutter 在同一会话合并重叠的回执查询，不阻塞购买成功反馈。
+- **验收。** 用 Play 安装的 beta 包发起新的许可测试购买，在 dev 订单统计选择「测试购买」，对照测试设备的 Singular Testing Console 收入事件名、币种和金额。恢复购买不重复记账。服务端 `sdk_handoff_at` 只表示客户端确认交接，不证明供应商已入账。见[本地复验和未验证项](../05-delivery/android-install-regression-20261210.md#dev-beta-240-regression)。
 
 ### Android 游客订单安装时间核对（2026-12-07）
 

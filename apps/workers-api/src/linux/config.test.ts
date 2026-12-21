@@ -97,6 +97,14 @@ describe("Linux runtime configuration", () => {
       .toThrow("ANDROID_INTEGRITY_ALLOW_DEVELOPMENT must be true or false");
   });
 
+  it("can enable beta test attribution without enabling live Singular revenue", () => {
+    vi.spyOn(postgresDatabase, "createPostgresDatabase").mockReturnValue({} as postgresDatabase.PostgresDatabase);
+    const since = "2026-12-21T00:00:00Z";
+    const { env } = loadLinuxRuntime({ ...source, GOOGLE_PLAY_SINGULAR_TEST_FROM: since });
+    expect(env.GOOGLE_PLAY_SINGULAR_TEST_FROM).toBe(since);
+    expect(env.GOOGLE_PLAY_SINGULAR_SDK_FROM).toBeUndefined();
+  });
+
   it("enables outbound Play delivery only for an explicitly configured dev subscription", () => {
     vi.spyOn(postgresDatabase, "createPostgresDatabase").mockReturnValue({} as postgresDatabase.PostgresDatabase);
     expect(loadLinuxRuntime(source).playPullSubscription).toBeUndefined();

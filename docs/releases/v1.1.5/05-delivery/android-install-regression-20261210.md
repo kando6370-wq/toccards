@@ -66,3 +66,20 @@ Android API 36 模拟器以未订阅测试会话和测试数据打开实际 `Hom
 - Temurin 21.0.13+9，在 `apps/flutter-app/android` 使用 `gradlew.bat --offline --no-daemon --max-workers=2 -Ptarget-platform=android-x64 -Ptarget=<入口绝对路径> :app:compileFlutterBuildDebug --rerun :app:assembleDebug :app:assembleDebugAndroidTest`。切换入口时强制重编译以免复用旧探针。扫描探针通过后重新构建 `lib/main.dart`，核对 Debug APK 不含探针标记。运行 `adb -s emulator-5586 shell am instrument -w com.kando.kandoApp.beta.test/androidx.test.runner.AndroidJUnitRunner`，原生用例 3/3 通过。最终构建与原生测试退出码均为 0。
 - Code Review 通过。复核了试用开关与报价的先后顺序、最终结算复核、自定义与自动文案切换、会话隔离及空清单撤权。扫描检查了候选偏移、阈值边界、首个候选无效时继续查找及 iOS 浮点掩膜兼容。未改动 StoreKit、iOS 样式、活动扫描队列、服务端或数据库。
 - 当前 kd201 只读连接缺少所需的临时 SSH 密钥，未重新核对后台配置。需由移动端测试在 Play 安装包上用原反馈账号确认三天优惠是否实际下发、购买验单和自动退出，再用原机实拍及批量复验。尚无原机崩溃栈，模拟器结果仅覆盖上述内存路径。Windows 环境未执行 iOS 原生构建或真机测试。本轮未上传商店或部署服务端。
+
+<a id="dev-beta-240-regression"></a>
+## 2026-12-21 · dev 内测 240 对照与 Singular 测试收入
+
+本地归档的 beta `1.0.8+240` AAB 与校验清单 SHA-256 一致，构建源为干净的 `3053d0b5`。本次用该提交的代码对照 `2008743a` 及本地增量，不将正式包的内测记录当作 beta 已更新。测试人员实际安装号、原机堆栈及 Play 账号资格未独立确认。
+
+| 问题 | 复现与修复验证 |
+|---|---|
+| 试用、购买说明和支付回调 | 旧源码的开关方法同步返回，隔离测试只适配等待方式。Page 和 Modal 各复现 3 项失败：缺报价时未重查、自定义留空仍显示续费摘要、支付回调与前台刷新重叠时误报同步中。`2008743a` 已处理这三项，本轮复跑 6 项均通过，并补测了纯空白说明。支付竞争不区分 dev/prod。只有实际免费报价才可试用；验单成功后全屏进入成功页、弹窗返回已解锁，核验失败不发成功事件。 |
+| Singular 无测试收入 | 原服务只为正式交易生成回执，测试开关断言得到 `false`。Flutter 复现购买前空回执请求挡住新查询，预期 1 条实际 0 条。新增[独立测试收入配置](../03-data-api/google-play.md#dev-beta-singular)、按需查单及同会话补查。复核中复现定时对账抢先写入导致 409，已改为领取先完成的核验结果。内存 PostgreSQL 验证后台事件优先、周方案兜底、金额、零元不报、跨安装去重和正式开关隔离。隔离测试用真实 Dart 上报链和模拟 SDK 通道，在确认请求丢失后只观察到一次 `customRevenueWithAttributes`，事件 `weekly_Google_Test`、USD 4.99。 |
+| 单张及批量扫描 | Android API 36 x86_64、192 MiB 应用堆、只读模拟器、独立 `.scancheck` 调试包。旧源码用 `grid5.jpg` 单次及三份缓冲入队均在 `ScanModelRuntime.kt:38` 主线程编码掩膜时申请 134,217,744 字节并 OOM。换为已有位图修复后，同图单次和三份均完成并得到相同哈希。单卡和取景框裁剪完成，十份大图均完成且哈希一致；极密集图受控提示重拍，进程存活。未改变 iOS 浮点掩膜或活动队列。 |
+
+Windows 下最终检查退出码均为 0：Flutter 3.47.9 / Dart 3.13.7 执行 `flutter test --no-pub -j 1 -r expanded` 通过 1,550 项（含 iOS），补充纯空白输入后重跑 `test/google_play_controller_test.dart` 56 项、两文件 `dart format --output=none --set-exit-if-changed` 和 `flutter analyze --no-pub` 通过。Temurin 21.0.13+9 沿用上节 Gradle 命令切换探针和正常入口，`adb shell am instrument -w com.kando.kandoApp.beta.scancheck.test/androidx.test.runner.AndroidJUnitRunner` 通过 3 项。
+
+Node 22.23.4 / pnpm 11.28.10 执行 `pnpm --filter @kando/workers-api test src/google-play src/linux/config.test.ts src/entitlements src/subscription-config src/admin/billing-order-report.postgres.test.ts --maxWorkers=1` 通过 21 文件 248 项。修正临时 pnpm 启动路径后重新运行，未把启动失败或非零退出轮次计入。`pnpm lint`、`pnpm type-check`、Workers 单包类型检查、`node --test scripts/test-linux-bundle.mjs`（3 项）及 `wrangler deploy --env prod --dry-run` 通过。
+
+Code Review 已核对实际结算令牌、成功路由、失败不授予权益、付款空间、测试与正式回执分离、并发写入及扫描内存边界，未发现阻断项。本轮仅只读确认 dev 公开配置含 SDK 初始化参数，无可用的 kd201 配置 SSH 密钥。未部署、改远端配置或发布内测包。需运维确认测试应用隔离并启用测试开关，移动端测试用新 Play 包复验三天优惠、支付和原机扫描，运营回读 Singular；Windows 未执行 iOS 原生构建或实购。
