@@ -172,6 +172,15 @@ class _Server implements HttpClientAdapter {
   final revisions = <Object?, int>{};
   final secondOwner = Completer<void>();
   final firstHandoff = Completer<void>();
+  Completer<void>? holdEmptyClaim;
+  final receipt = {
+    'scope': 'production:google_play:com.example.cards',
+    'order_id': 'GPA.first',
+    'product_id': 'premium',
+    'event_name': 'first_charge',
+    'currency': 'USD',
+    'amount_micros': '4990000',
+  };
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -272,17 +281,12 @@ class _Server implements HttpClientAdapter {
           return ResponseBody.fromString('', 503);
         }
         data = {};
+      } else if (holdEmptyClaim case final hold?) {
+        holdEmptyClaim = null;
+        await hold.future;
+        data = {'receipt': null};
       } else {
-        data = {
-          'receipt': {
-            'scope': 'production:google_play:com.example.cards',
-            'order_id': 'GPA.first',
-            'product_id': 'premium',
-            'event_name': 'first_charge',
-            'currency': 'USD',
-            'amount_micros': '4990000',
-          },
-        };
+        data = {'receipt': receipt};
       }
     } else {
       throw StateError('Unexpected path ${options.path}');
@@ -781,6 +785,7 @@ void main() {
                 'price_mode': 'actual',
                 'is_default': true,
                 'billing_note_mode': 'custom',
+                'billing_note': sheet ? '   ' : '',
                 'trial': {
                   ...displayCopyDto(),
                   'product_id': 'premium/monthly/trial',
@@ -810,7 +815,7 @@ void main() {
         expect(
           find.textContaining('until canceled'),
           findsNothing,
-          reason: 'A blank custom note must not move the summary below checkout.',
+          reason: 'A blank custom note must hide both sides of checkout.',
         );
         final toggle = find.byKey(const Key('subscription-trial-switch'));
         final thumb = find.descendant(
@@ -1975,6 +1980,38 @@ void main() {
       expect(policy.hasFreePremiumFeatures, isTrue);
       expect(policy.usesAppleSubscription, isFalse);
       expect(policy.playSales, isFalse);
+    },
+  );
+  test(
+    'a slow pre-purchase claim cannot hide a new beta charge until the next resume',
+    () async {
+      server.report = true;
+      server.acknowledgeFailed = true;
+      server.receipt.addAll({
+        'scope': 'development:google_play:com.kando.kandoApp.beta:test',
+        'product_id': 'cardai.dev',
+        'event_name': 'weekly_Google_Test',
+      });
+      final hold = server.holdEmptyClaim = Completer<void>();
+      final play = await controller();
+      await pumpEventQueue();
+      expect(server.holdEmptyClaim, isNull);
+      final result = play.events.first;
+      owned = [purchase(PurchaseStatus.purchased)];
+      billing.events.add(owned);
+      expect(await result, 'Premium is active');
+      expect(
+        sink.sent,
+        isEmpty,
+        reason: 'Attribution must not block checkout.',
+      );
+      hold.complete();
+      await pumpEventQueue();
+      expect(sink.sent, hasLength(1));
+      expect(sink.sent.single.singularEventName, 'weekly_Google_Test');
+      expect(sink.sent.single.value, 4.99);
+      expect(sink.sent.single.currency, 'USD');
+      expect(server.acknowledgements, 1);
     },
   );
   test(

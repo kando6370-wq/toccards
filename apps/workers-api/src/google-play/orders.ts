@@ -1,8 +1,15 @@
 import type { Env } from "../env";
 import { divideAndRoundMicros, loadBillingUsdSnapshot, type BillingUsdSnapshot } from "../entitlements/billing-currency";
 import { isRecord } from "../subscription-config/model";
+import { googlePlayScope } from "./access";
 import { playDigest, PlayError, publisher } from "./publisher";
 import { utc } from "./purchases";
+
+// Test receipts have a separate cutover and namespace, including on rollback to a live-only API.
+export function testRevenueFrom(env: Env) {
+  return googlePlayScope(env) === "development:google_play:com.kando.kandoApp.beta"
+    ? utc(env.GOOGLE_PLAY_SINGULAR_TEST_FROM) : null;
+}
 
 export function money(value: unknown) {
   if (!isRecord(value) || typeof value.currencyCode !== "string" || !/^[A-Z]{3}$/.test(value.currencyCode)) return null;
@@ -59,7 +66,8 @@ export async function syncOrder(env: Env, scope: string, store: string, id: stri
     : details?.offerPhase === "BASE" || details?.offerPhase === "INTRODUCTORY";
   const oneTime = isRecord(item) && isRecord(item.oneTimePurchaseDetails) ? item.oneTimePurchaseDetails : null;
   const trial = freePhase ? true : paidPhase || oneTime ? false : null;
-  const sdkFrom = utc(env.GOOGLE_PLAY_SINGULAR_SDK_FROM);
+  const sdkFrom = store === "live" ? utc(env.GOOGLE_PLAY_SINGULAR_SDK_FROM)
+    : store === "test" && scope === googlePlayScope(env) ? testRevenueFrom(env) : null;
   const now = new Date(), revision = crypto.randomUUID();
   const fx = order.fx_snapshot ?? await loadBillingUsdSnapshot(env.CACHE_KV, total?.micros ?? null, total?.currency ?? null, now);
   const where = "scope=? AND store_kind=? AND order_id=?";
@@ -78,14 +86,17 @@ export async function syncOrder(env: Env, scope: string, store: string, id: stri
     ...events.map(event => db.prepare(`INSERT INTO google_play_order_event(scope,store_kind,order_id,event_key,kind,event_at,amount_micros,usd_micros)
       SELECT scope,store_kind,order_id,?,?,?,?,? FROM google_play_order WHERE ${where} AND sync_revision=?`)
       .bind(event.key, event.kind, event.at, event.amount, event.amount !== null && fx ? divideAndRoundMicros(event.amount, fx.rate) : null, ...params, revision)),
-    ...(store === "live" && sdkFrom ? [db.prepare(`INSERT INTO google_play_first_charge
+    ...(sdkFrom ? [db.prepare(`INSERT INTO google_play_first_charge
       (scope, chain_id, order_id, owner_id, product_id, event_name, currency, amount_micros, charged_at)
-      SELECT o.scope, p.chain_id, o.order_id, p.owner_id, o.product_id, product.revenue_event, o.currency, e.amount_micros, e.event_at
+      SELECT ?, p.chain_id, o.order_id, p.owner_id, o.product_id, COALESCE(product.revenue_event,defaults.event_name), o.currency, e.amount_micros, e.event_at
       FROM google_play_order o JOIN google_play_order_event e USING(scope,store_kind,order_id)
       JOIN google_play_purchase p ON p.scope=o.scope AND p.token_hash=o.token_hash AND p.store_kind=o.store_kind
-      JOIN google_play_product product ON product.scope=p.scope AND product.product_id=o.product_id
+      LEFT JOIN google_play_product product ON product.scope=p.scope AND product.product_id=o.product_id
         AND product.base_plan_id=o.base_plan_id AND product.offer_id=o.period_offer_id
-      WHERE o.scope=? AND o.store_kind='live' AND o.token_hash=? AND p.previous_hash IS NULL AND NOT p.superseded
+      LEFT JOIN (VALUES ('cardai-dev-weekly-auto-v2','weekly_Google_Test'), ('cardai-dev-yearly-auto-v2','yearly_Google_Test'))
+        defaults(plan,event_name) ON o.store_kind='test' AND o.product_id='cardai.dev' AND o.base_plan_id=defaults.plan AND o.period_offer_id=''
+      WHERE o.scope=? AND o.store_kind=? AND o.token_hash=? AND p.previous_hash IS NULL AND NOT p.superseded
+        AND (product.revenue_event IS NOT NULL OR defaults.event_name IS NOT NULL)
         AND p.owner_id IS NOT NULL AND e.kind='charge' AND e.amount_micros>0 AND e.event_at>=? AND o.currency IS NOT NULL
         AND NOT o.free_trial AND ((p.base_plan_id='' AND o.base_plan_id='' AND o.order_id=p.latest_order_id) OR o.period_start=p.started_at OR EXISTS (
           SELECT 1 FROM google_play_order trial JOIN google_play_order_event t USING(scope,store_kind,order_id)
@@ -94,7 +105,7 @@ export async function syncOrder(env: Env, scope: string, store: string, id: stri
             AND trial.period_start=p.started_at AND trial.period_end=o.period_start))
         AND EXISTS (SELECT 1 FROM google_play_order WHERE ${where} AND sync_revision=?)
       ORDER BY e.event_at,o.order_id LIMIT 1 ON CONFLICT DO NOTHING`)
-      .bind(scope, order.token_hash, sdkFrom, ...params, revision)] : []),
+      .bind(store === "test" ? `${scope}:test` : scope, scope, store, order.token_hash, sdkFrom, ...params, revision)] : []),
   ]);
   if (saved[0]?.meta.changes !== 1) throw new PlayError("GOOGLE_PLAY_ORDER_CHANGED", 409);
 }
