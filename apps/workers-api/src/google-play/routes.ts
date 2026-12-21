@@ -6,6 +6,7 @@ import { publicConfig } from "../subscription-config/routes";
 import { oneTimeCatalog, planFromDisplayId, playDisplayId } from "./catalog";
 import { isPageType, isRecord, parseDisplayConfig, referencedProducts, type DisplayConfig } from "../subscription-config/model";
 import { googlePlayAccess, googlePlayScope, playOwnerId } from "./access";
+import { syncOrder, testRevenueFrom } from "./orders";
 import { accountRef, syncPurchase, utc, type PlayPlan } from "./purchases";
 import { playDigest, PlayError, tokenValid } from "./publisher";
 
@@ -31,7 +32,7 @@ async function currentPolicy(env: Env, owner: AuthenticatedOwner, headers: Heade
   const { cohort: _cohort, ...policy } = await googlePlayAccess(env, owner, headers);
   return { success: true, data: { ...policy, package_name: env.GOOGLE_PLAY_PACKAGE_NAME ?? null,
     installation_binding: scope ? owner.session_id : null,
-    singular_delivery: Boolean(scope && utc(env.GOOGLE_PLAY_SINGULAR_SDK_FROM)),
+    singular_delivery: Boolean(scope && (utc(env.GOOGLE_PLAY_SINGULAR_SDK_FROM) || testRevenueFrom(env))),
     account_ref: policy.can_purchase && scope ? await accountRef(env, scope, playOwnerId(owner)) : null } };
 }
 playRoutes.get("/entitlements/google/play", async c => c.json(await currentPolicy(c.env, c.get("owner"), c.req.raw.headers)));
@@ -162,24 +163,47 @@ playRoutes.post("/entitlements/google/verify", async c => {
 playRoutes.post("/entitlements/google/attribution", async c => {
   const owner = c.get("owner"), scope = googlePlayScope(c.env), since = utc(c.env.GOOGLE_PLAY_SINGULAR_SDK_FROM);
   const billingOwner = playOwnerId(owner);
-  if (!scope || !since) return c.json({success:true, data:{receipt:null}});
+  const testSince = testRevenueFrom(c.env);
+  if (!scope || (!since && !testSince)) return c.json({success:true, data:{receipt:null}});
   const body: unknown = await c.req.json().catch(() => null);
   if (!isRecord(body) || typeof body.installation_id !== "string" || !uuid.test(body.installation_id)) {
     return c.json(failure("VALIDATION_ERROR"), 422);
   }
   const install = await playDigest(c.env, scope, "attribution-install", body.installation_id);
+  const liveScope = since ? scope : null, testScope = testSince ? `${scope}:test` : null;
   if (body.handed_off_order !== undefined) {
     if (typeof body.handed_off_order !== "string" || !body.handed_off_order || body.handed_off_order.length > 256) return c.json(failure("VALIDATION_ERROR"), 422);
     await c.env.DB.prepare(`UPDATE google_play_first_charge SET sdk_handoff_at=COALESCE(sdk_handoff_at,?)
-      WHERE scope=? AND owner_id IN (SELECT billing_id FROM google_play_owner WHERE effective_id=? AND active) AND install_hash=? AND order_id=?`)
-      .bind(new Date().toISOString(), scope, billingOwner, install, body.handed_off_order).run();
+      WHERE scope IN (?,?) AND owner_id IN (SELECT billing_id FROM google_play_owner WHERE effective_id=? AND active) AND install_hash=? AND order_id=?`)
+      .bind(new Date().toISOString(), liveScope, testScope, billingOwner, install, body.handed_off_order).run();
     return c.json({success:true, data:{}});
   }
-  const receipt = await c.env.DB.prepare(`UPDATE google_play_first_charge SET install_hash=?
+  const claim = () => c.env.DB.prepare(`UPDATE google_play_first_charge SET install_hash=?
     WHERE (scope,order_id) IN (SELECT scope,order_id FROM google_play_first_charge
-      WHERE scope=? AND owner_id IN (SELECT billing_id FROM google_play_owner WHERE effective_id=? AND active) AND sdk_handoff_at IS NULL AND charged_at>=?
+      WHERE ((scope=? AND charged_at>=?) OR (scope=? AND charged_at>=?))
+        AND owner_id IN (SELECT billing_id FROM google_play_owner WHERE effective_id=? AND active) AND sdk_handoff_at IS NULL
         AND (install_hash IS NULL OR install_hash=?) ORDER BY charged_at,order_id LIMIT 1 FOR UPDATE SKIP LOCKED)
     RETURNING scope,order_id,product_id,event_name,currency,amount_micros::text`)
-    .bind(install, scope, billingOwner, since, install).first();
+    .bind(install, liveScope, since, testScope, testSince, billingOwner, install).first();
+  let receipt = await claim();
+  if (!receipt && testSince) {
+    // A purchase callback can precede the scheduled Orders lookup. Keep that lookup off the entitlement path.
+    const pending = await c.env.DB.prepare(`SELECT o.order_id FROM google_play_session_inventory i
+      CROSS JOIN LATERAL jsonb_array_elements_text(i.token_hashes) AS owned(hash)
+      JOIN google_play_purchase p ON p.scope=i.scope AND p.token_hash=owned.hash AND p.store_kind='test'
+      JOIN google_play_owner buyer ON buyer.billing_id=p.owner_id AND buyer.active
+      JOIN google_play_order o ON o.scope=p.scope AND o.store_kind=p.store_kind AND o.token_hash=p.token_hash AND o.order_id=p.latest_order_id
+      WHERE i.session_id=? AND i.scope=? AND buyer.effective_id=? AND p.granted AND NOT p.superseded
+        AND o.checked_at IS NULL AND o.next_check_at IS NULL LIMIT 1`)
+      .bind(owner.session_id, scope, billingOwner).first<{order_id:string}>();
+    if (pending) {
+      try { await syncOrder(c.env, scope, "test", pending.order_id); }
+      catch (error) {
+        // If cron won the revision check, claim only its committed result, never the stale response.
+        if (!(error instanceof PlayError) || error.code !== "GOOGLE_PLAY_ORDER_CHANGED") throw error;
+      }
+      receipt = await claim();
+    }
+  }
   return c.json({success:true, data:{receipt}});
 });

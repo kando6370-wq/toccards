@@ -270,6 +270,7 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
   String? _boundSession;
   Timer? _expiry;
   int? _reportingGeneration;
+  bool _reportAgain = false;
   @override
   Future<PlayPolicy> build() async {
     final session = ref.watch(authControllerProvider.select((a) => a.session));
@@ -596,7 +597,12 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
   }
 
   Future<void> _reportFirstCharge(AuthSession session, int generation) async {
-    if (_reportingGeneration == generation) return;
+    // A lookup started before checkout may still return an empty receipt.
+    if (_reportingGeneration == generation) {
+      _reportAgain = true;
+      return;
+    }
+    _reportAgain = false;
     _reportingGeneration = generation;
     try {
       final device = await ref.read(authStorageProvider).readOrCreateDeviceId();
@@ -643,7 +649,12 @@ class PlayController extends AsyncNotifier<PlayPolicy> {
       // The same installation reclaims the receipt on resume, including an interrupted acknowledgement.
       debugPrint('Google Play attribution handoff pending');
     } finally {
-      if (_reportingGeneration == generation) _reportingGeneration = null;
+      if (_reportingGeneration == generation) {
+        _reportingGeneration = null;
+        if (_reportAgain && generation == _generation) {
+          unawaited(_reportFirstCharge(session, generation));
+        }
+      }
     }
   }
 

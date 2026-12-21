@@ -868,3 +868,77 @@ it("restores both dev v2 defaults without Admin rows but requires exact package,
   try { expect(await verify(old)).toMatchObject({ premium: true }); }
   finally { await db.query("DELETE FROM google_play_product WHERE scope=$1 AND product_id='cardai.dev' AND base_plan_id=$2", [betaScope,old]); }
 });
+
+it("delivers a verified beta test charge before cron without opting live revenue in or replaying a restore", async () => {
+  const beta = { ...env, GOOGLE_PLAY_PACKAGE_NAME: "com.kando.kandoApp.beta", GOOGLE_PLAY_SINGULAR_TEST_FROM: past };
+  const target = googlePlayScope(beta)!, buyer = await accountRef(beta, target, owner.owner_id);
+  const auth = await signAccessToken({owner_type:"user",owner_id:"android",session_id:"new-install"},env.JWT_SECRET);
+  const headers = { Authorization:`Bearer ${auth}`, "Content-Type":"application/json" };
+  const install = crypto.randomUUID(), other = crypto.randomUUID();
+  async function claim(device = install, handedOff?: string, bindings: Env = beta) {
+    const result = await app.request("/api/v1/entitlements/google/attribution", {method:"POST",headers,
+      body:JSON.stringify({installation_id:device,handed_off_order:handedOff})},bindings);
+    expect(result.status).toBe(200);
+    return (await result.json() as {data:{receipt?:unknown}}).data.receipt ?? null;
+  }
+  async function enabled(bindings: Env) {
+    const result = await app.request("/api/v1/entitlements/google/play", {headers}, bindings);
+    return (await result.json() as {data:{singular_delivery:boolean}}).data.singular_delivery;
+  }
+  const disabled = { ...beta, GOOGLE_PLAY_SINGULAR_TEST_FROM: undefined };
+  for (const isolated of [disabled, {...beta, GOOGLE_PLAY_SINGULAR_TEST_FROM:"invalid"},
+    {...beta, APP_ENVIRONMENT:"production" as const}, {...beta, GOOGLE_PLAY_PACKAGE_NAME:"com.cardai.tcg"}]) {
+    expect(await enabled(isolated)).toBe(false);
+  }
+  expect(await enabled(beta)).toBe(true);
+  const weekly = "cardai-dev-weekly-auto-v2", yearly = "cardai-dev-yearly-auto-v2";
+  let reads = 0;
+  async function purchase(id: string, basePlanId: string, test = true, free = false) {
+    const purchaseToken = `token-${id}`;
+    fixtureResponse = url => {
+      if (url.endsWith(`/tokens/${purchaseToken}`)) return Response.json({kind:"androidpublisher#subscriptionPurchaseV2",
+        ...(test ? {testPurchase:{}} : {}),startTime:past,subscriptionState:"SUBSCRIPTION_STATE_ACTIVE",
+        acknowledgementState:"ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",externalAccountIdentifiers:{obfuscatedExternalAccountId:buyer},
+        lineItems:[{...plan,productId:"cardai.dev",offerDetails:{basePlanId},latestSuccessfulOrderId:id}]});
+      if (url.endsWith(`/orders/${id}`)) {
+        reads++;
+        return Response.json({orderId:id,purchaseToken,total:free ? usd("0",0) : usd("4",990000000),
+          orderHistory:{processedEvent:{eventTime:now.toISOString()}},lineItems:[{productId:"cardai.dev",subscriptionDetails:{basePlanId,
+            servicePeriodStartTime:past,servicePeriodEndTime:future,offerPhaseDetails:free ? {freeTrialDetails:{}} : {baseDetails:{}}}}]});
+      }
+    };
+    await syncPurchase(beta,target,purchaseToken,owner.owner_id);
+    const hash = await playDigest(beta,target,"token",purchaseToken);
+    await db.query(`INSERT INTO google_play_session_inventory(session_id,scope,revision,token_hashes) VALUES('new-install',$1,1,$2)
+      ON CONFLICT(session_id,scope) DO UPDATE SET token_hashes=excluded.token_hashes`, [target,JSON.stringify([hash])]);
+  }
+  await purchase("GPA.beta.weekly",weekly);
+  expect(await claim(install,undefined,disabled)).toBeNull();
+  expect(reads).toBe(0);
+  const receipt = await claim();
+  expect(receipt).toMatchObject({scope:`${target}:test`,order_id:"GPA.beta.weekly",event_name:"weekly_Google_Test",currency:"USD",amount_micros:"4990000"});
+  expect(await claim(other)).toBeNull();
+  expect(await claim(install,undefined,{...disabled,GOOGLE_PLAY_SINGULAR_SDK_FROM:past})).toBeNull();
+  expect(await claim(install,undefined,{...beta,GOOGLE_PLAY_SINGULAR_TEST_FROM:future})).toBeNull();
+  expect(await claim()).toEqual(receipt);
+  expect(reads).toBe(1);
+  await claim(install,"GPA.beta.weekly");
+  await syncOrder(beta,target,"test","GPA.beta.weekly");
+  expect(await claim()).toBeNull();
+  await db.query("INSERT INTO google_play_product(scope,product_id,base_plan_id,revenue_event) VALUES($1,'cardai.dev',$2,'Admin_Year_Google_Test')", [target,yearly]);
+  await purchase("GPA.beta.yearly",yearly);
+  // The scheduled reconciliation finishes while the app is waiting for the same Google order.
+  const reply = fixtureResponse!;
+  fixtureResponse = url => {
+    if (!url.endsWith("/orders/GPA.beta.yearly")) return reply(url);
+    fixtureResponse = reply;
+    return syncOrder(beta,target,"test","GPA.beta.yearly").then(() => reply(url)!);
+  };
+  expect(await claim()).toMatchObject({event_name:"Admin_Year_Google_Test"});
+  await claim(install,"GPA.beta.yearly");
+  await purchase("GPA.beta.free",weekly,true,true);
+  expect(await claim()).toBeNull();
+  await purchase("GPA.beta.live",yearly,false);
+  await syncOrder(beta,target,"live","GPA.beta.live");
+  expect(await claim()).toBeNull();
+});
