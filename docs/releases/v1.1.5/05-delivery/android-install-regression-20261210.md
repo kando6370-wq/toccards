@@ -111,3 +111,11 @@ Code Review 已核对实际结算令牌、成功路由、失败不授予权益�
 Play 控制台只读核对：`cardai.dev` 周方案 `cardai-dev-weekly-auto-v2` 的 `trial-3days` 有效，免费 3 天，覆盖 175/175 个国家或地区。资格为「新客户获取 → 从未订阅过此内容」，并非所有测试账号均可领取。旧 `cardai-dev-weekly-auto` 下的同名优惠已失效。复验时需使用符合资格的账号，并单独核对原反馈账号实际收到的报价。
 
 kd201 的 health、Android 和 iOS 配置返回 200，未登录的 Google 权益和 Page、Modal 目录均返回 401。部署别名缺少临时密钥，未核实运行版本；Singular 需登录，尚未核实测试隔离或开启[测试收入](../03-data-api/google-play.md#dev-beta-singular)。未改正式收入开关。原机单张与批量扫描、按钮上下空说明、实际支付后退出及首笔正金额的控制台入账仍待复验。
+
+## Singular 应用隔离核对（2026-12-21 13:45）
+
+已登录 Singular，只读核对 Apps Configuration：`card Google test` 是 Android 应用，Bundle ID 为 `com.kando.kandoApp.beta`，状态为 `Receiving events`；`card ai- Google` 是正式 Android 应用，Bundle ID 为 `com.cardai.tcg`；`card ai test` 是 iOS beta 应用。由此确认本次测试收入应进入 `card Google test`，不应查看正式 Android 应用的报表。
+
+Testing Console 已有一台登记的 Android AIFA 设备，但当前可见记录属于 `card ai- Google`／`com.cardai.tcg`，尚未观察到 beta 包的首扣收入事件。当前没有新的真实 beta 许可测试购买，不能据此判断上报代码失败。报表中 `card Google test` 的历史 Revenue 查询没有数据，与尚未完成真实首扣一致。
+
+kd201 health 仍返回 200，但 `codex-kd201-deploy` 配置的临时密钥文件仍不存在，无法回读 `GOOGLE_PLAY_SINGULAR_TEST_FROM`、备份私有环境或确认 API 运行版本；本轮没有修改 `GOOGLE_PLAY_SINGULAR_SDK_FROM` 或其他正式收入配置。恢复该 SSH 入口后，应先备份 `shared/.env`，仅设置 beta 测试开关并安全重载 API，再用 244 包完成一次新的 Google 测试首扣，最后在 `card Google test` 的 Testing Console 核对事件名、币种和金额。
