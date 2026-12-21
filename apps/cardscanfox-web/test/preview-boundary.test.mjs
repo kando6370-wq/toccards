@@ -89,6 +89,7 @@ test('production reports the crawler response in the background without sending 
     method: 'HEAD',
     headers: { 'User-Agent': crawlerAgent, 'CF-Connecting-IP': '192.0.2.1', Cookie: 'session=test' },
   });
+  Object.defineProperty(request, 'cf', { value: { asn: 64500, asOrganization: 'Example Network' } });
   const response = await worker.fetch(request, crawlerEnv, { waitUntil: promise => pending.push(promise) });
   assert.equal(response.status, 308);
   assert.equal(response.headers.get('Location'), '/blog/?private=value');
@@ -104,7 +105,15 @@ test('production reports the crawler response in the background without sending 
   });
   const { hits: [hit] } = JSON.parse(options.body);
   assert.ok(Number.isInteger(hit.ts));
-  assert.deepEqual(hit, { ua: crawlerAgent, path: '/blog', ip: '192.0.2.1', status: 308, ts: hit.ts });
+  assert.deepEqual(hit, {
+    ua: crawlerAgent,
+    path: '/blog',
+    ip: '192.0.2.1',
+    status: 308,
+    asn: 64500,
+    as_org: 'Example Network',
+    ts: hit.ts,
+  });
   finishReport(new Response('{}'));
   await Promise.all(pending);
 });
