@@ -101,3 +101,13 @@ Code Review 已核对实际结算令牌、成功路由、失败不授予权益�
 从同一提交隔离构建 `com.kando.kandoApp.beta` 的 `1.0.9+244`，Flutter 3.47.9、Gradle 9.1.0、JDK 21.0.13+9。签名 AAB 为 118,353,464 字节，SHA-256 为 `865ad3af4bc91ef9ffbb24b4a8b3e901922c105c46be92d828df275d6b10af51`。AAB、R8 mapping 和 `verification.json` 已归档并回读。上传证书与 240 一致，应用清单只变更版本名和构建号。首次校验误把编译后方向值当作文本；按 SDK 36 定义核对 `1=portrait` 后，完整重验通过。三个 ABI 均含 kd201 地址、Play Integrity 项目号、扫描掩膜和收入接口；Billing 9.1.0、bundletool、签名及 20 个 64 位库的 16 KB 对齐通过。
 
 11:34，`card dev` 的内部测试轨道最新仍为 `240 (1.0.8)`，`Card AI Internal 20261110` 名单有 6 人。[第 13 条发布草稿](https://play.google.com/console/u/0/developers/7335509243736440723/app/4974197878942584909/tracks/4701638122655801385/releases/13/prepare)已建立，浏览器扩展未获本地文件访问权限，244 尚未上传或发布。原机试用、购买退出、扫描及 Singular 实际收数均待验。
+
+## Google Play 内测 244（2026-12-21）
+
+北京时间 11:49，`card dev`（`com.kando.kandoApp.beta`）内部测试从 240 更新至 `1.0.9+244`。刷新后轨道显示「有效」、最新版本 `244 (1.0.9)`，第 13 条记录为「已面向内部测试人员发布」。`Card AI Internal 20261110` 仍已选中，共 6 人。[测试人员加入](https://play.google.com/apps/internaltest/4701638122655801385) · [版本详情](https://play.google.com/console/u/0/developers/7335509243736440723/app/4974197878942584909/tracks/4701638122655801385/releases/13/details)
+
+草稿最初未关联新包，重新上传提示版本号已占用。Play 内容库已有 11:37 上传的 244，下载其原始 AAB 核对，字节数和 SHA-256 均与上节归档一致，故复用该制品。发布后已回读归档校验记录，AAB 和 mapping 哈希未变。未重新构建或操作正式轨道。
+
+Play 控制台只读核对：`cardai.dev` 周方案 `cardai-dev-weekly-auto-v2` 的 `trial-3days` 有效，免费 3 天，覆盖 175/175 个国家或地区。资格为「新客户获取 → 从未订阅过此内容」，并非所有测试账号均可领取。旧 `cardai-dev-weekly-auto` 下的同名优惠已失效。复验时需使用符合资格的账号，并单独核对原反馈账号实际收到的报价。
+
+kd201 的 health、Android 和 iOS 配置返回 200，未登录的 Google 权益和 Page、Modal 目录均返回 401。部署别名缺少临时密钥，未核实运行版本；Singular 需登录，尚未核实测试隔离或开启[测试收入](../03-data-api/google-play.md#dev-beta-singular)。未改正式收入开关。原机单张与批量扫描、按钮上下空说明、实际支付后退出及首笔正金额的控制台入账仍待复验。
