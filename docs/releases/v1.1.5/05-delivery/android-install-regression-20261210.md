@@ -91,3 +91,13 @@ Windows 下最终检查退出码均为 0：Flutter 3.47.9 / Dart 3.13.7 执行 `
 Node 22.23.4 / pnpm 11.28.10 执行 `pnpm --filter @kando/workers-api test src/google-play src/linux/config.test.ts src/entitlements src/subscription-config src/admin/billing-order-report.postgres.test.ts --maxWorkers=1` 通过 21 文件 248 项。修正临时 pnpm 启动路径后重新运行，未把启动失败或非零退出轮次计入。`pnpm lint`、`pnpm type-check`、Workers 单包类型检查、`node --test scripts/test-linux-bundle.mjs`（3 项）及 `wrangler deploy --env prod --dry-run` 通过。
 
 Code Review 已核对实际结算令牌、成功路由、失败不授予权益、付款空间、测试与正式回执分离、并发写入及扫描内存边界，未发现阻断项。本轮仅只读确认 dev 公开配置含 SDK 初始化参数，无可用的 kd201 配置 SSH 密钥。未部署、改远端配置或发布内测包。需运维确认测试应用隔离并启用测试开关，移动端测试用新 Play 包复验三天优惠、支付和原机扫描，运营回读 Singular；Windows 未执行 iOS 原生构建或实购。
+
+## dev 合并与 Google Play 内测候选 244（2026-12-21）
+
+`c81e37ee` 已合入 `dev@0ddfa402a392b2426989fa0c2d6b159f68e336f5`，北京时间 11:22 回读 `github/dev` 与本地一致。合并后 Flutter 12 文件 229 项、`flutter analyze --no-pub`、Workers 12 文件 150 项和类型检查、Linux 预检与 Web 13 项、`deploy:dry-run:dev`（含 3 项打包测试）均通过。Linux 清单为干净的 `dev@0ddfa402`，没有新增迁移。
+
+11:26 回读 kd201：health 和 Android、iOS 配置均为 200，未登录的 Google 权益与 Page、Modal 目录均为 401。Admin 的 10 个 JS/CSS 与本地构建逐字节一致，HTML 仅相差 12 个 CR 字符。这些结果不证明 API 已切换到新提交。推送包含 watcher 监听的 API 变更，但 SSH 别名缺少临时密钥，未能回读部署清单、备份及容器状态；未并发发起手工部署。Singular 需要登录，未确认 Android beta 应用、测试设备及正式报表的隔离，本轮未改动[测试收入开关](../03-data-api/google-play.md#dev-beta-singular)或正式收入配置。
+
+从同一提交隔离构建 `com.kando.kandoApp.beta` 的 `1.0.9+244`，Flutter 3.47.9、Gradle 9.1.0、JDK 21.0.13+9。签名 AAB 为 118,353,464 字节，SHA-256 为 `865ad3af4bc91ef9ffbb24b4a8b3e901922c105c46be92d828df275d6b10af51`。AAB、R8 mapping 和 `verification.json` 已归档并回读。上传证书与 240 一致，应用清单只变更版本名和构建号。首次校验误把编译后方向值当作文本；按 SDK 36 定义核对 `1=portrait` 后，完整重验通过。三个 ABI 均含 kd201 地址、Play Integrity 项目号、扫描掩膜和收入接口；Billing 9.1.0、bundletool、签名及 20 个 64 位库的 16 KB 对齐通过。
+
+11:34，`card dev` 的内部测试轨道最新仍为 `240 (1.0.8)`，`Card AI Internal 20261110` 名单有 6 人。[第 13 条发布草稿](https://play.google.com/console/u/0/developers/7335509243736440723/app/4974197878942584909/tracks/4701638122655801385/releases/13/prepare)已建立，浏览器扩展未获本地文件访问权限，244 尚未上传或发布。原机试用、购买退出、扫描及 Singular 实际收数均待验。
