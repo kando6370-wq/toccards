@@ -39,7 +39,7 @@ Node workspace 由 `pnpm-workspace.yaml` 管理；Dart workspace 由根 `pubspec
 
 ### 项目架构
 
-当前业务环境只分 `prod` 和 `dev`：prod 保持原 Cloudflare 部署，dev 指 kd201 Linux 独立数据库环境。旧 Cloudflare dev 业务 Worker 已退役，不得作为后续 dev 发布目标；CF 向量识别与 Apple Sandbox 回调作为 dev 的外部服务保留。Google Play 实时通知由 kd201 主动从 dev Pub/Sub 订阅拉取，见 [dev 实时通知接入与验收](docs/releases/v1.1.5/03-data-api/google-play.md#dev-实时通知接入与验收)。下图描述 prod，dev 使用下述 Linux 独立数据库与 HTTP 识别适配。
+当前业务环境只分 `prod` 和 `dev`：prod 保持原 Cloudflare 部署，dev 指 kd201 Linux 独立数据库环境。旧 Cloudflare dev 业务 Worker 已退役，不得作为后续 dev 发布目标；CF 向量识别与 Apple Sandbox 回调作为 dev 的外部服务保留。Google Play 实时通知按环境独立接入：[dev 由 kd201 拉取](docs/releases/v1.1.5/03-data-api/google-play.md#dev-实时通知接入与验收)，[prod 使用独立主题向 Worker 推送](docs/releases/v1.1.5/03-data-api/google-play.md#prod-实时通知推送)。生产发布须保留四项推送绑定，配置和实际投递须分别验收。下图描述 prod，dev 使用下述 Linux 独立数据库与 HTTP 识别适配。
 
 ```text
 Flutter App ───────────────┐

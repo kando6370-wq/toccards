@@ -22,6 +22,23 @@ Linux kd201 的 `development` 使用独立 PostgreSQL。Cloudflare 的 `producti
 
 kd201 从 dev Pub/Sub 订阅拉取。使用推送的环境通过 `POST /api/v1/google-play/notifications` 接收，配置 `GOOGLE_PLAY_PUSH_AUDIENCE`、`GOOGLE_PLAY_PUSH_EMAIL`、`GOOGLE_PLAY_PUSH_SUBSCRIPTION` 和 `GOOGLE_PLAY_TOPIC`。服务端验证 Google 签名、受众、服务账号、订阅名和 package，以 topic 和消息 ID 去重。测试消息只验通道，退款审核消息单独隔离。已支持的订阅事件和订阅商品的作废事件触发商店回查。作废回扫按页保存进度，完成时间窗后保留一天重叠范围。已绑定的过期 token 可以凭真实订单号补账。生产回查、测试下单和价格配置需使用对应环境的授权账号。
 
+### prod 实时通知推送
+
+正式包 `com.cardai.tcg` 的 Play Console 已启用订阅、作废及全部一次性商品通知。许可测试购买没有单独路由，和正式购买共用生产主题。后台按 Google 验单后的 `test`／`live` 区分购买，不能用主题代替验单。生产推送与 kd201 的 dev 拉取相互独立。
+
+生产 Worker `toccards-api-prod` 以四个 Secret 绑定接收推送，后续发布须保留：
+
+| 绑定 | 与 Google Cloud 对应的配置 |
+| --- | --- |
+| `GOOGLE_PLAY_TOPIC` | `projects/tcg-card-2072d/topics/play-rtdn-prod` |
+| `GOOGLE_PLAY_PUSH_SUBSCRIPTION` | `projects/tcg-card-2072d/subscriptions/play-rtdn-prod-push` |
+| `GOOGLE_PLAY_PUSH_EMAIL` | `card-prod-rtdn-push@tcg-card-2072d.iam.gserviceaccount.com`，仅用作无密钥 OIDC 推送身份 |
+| `GOOGLE_PLAY_PUSH_AUDIENCE` | 与推送端点一致：`https://api.tcgcard.fun/api/v1/google-play/notifications` |
+
+推送保留 Pub/Sub JSON 包装，确认期限 30 秒，未确认消息保留 7 天，订阅永不过期。主题管理员须在**该主题**上为 `google-play-developer-notifications@system.gserviceaccount.com` 核实或授予 `roles/pubsub.publisher`。这是 Play 向主题发布的身份，不是推送到 Worker 的身份。[Google 配置说明](https://developer.android.com/google/play/billing/getting-ready#configure-rtdn)
+
+验收时从 Play Console 发送测试通知，在生产后台按「通道测试」查询 `received_test`；再用真实测试购买或续期核对「测试购买」的事件与订单。仅收到无凭据请求的 401 不代表推送成功。[243 配置及待验项](../05-delivery/google-play-internal-243.md#prod-rtdn-243)
+
 ### dev 实时通知接入与验收
 
 2026-12-08 排查 `card dev`（`com.kando.kandoApp.beta`）时，kd201 的收件箱有 9 条 `topic=voided-purchases` 的主动回扫记录，实时推送为 0。Play Console 的实时开发者通知开关关闭、主题为空，kd201 缺少四项推送配置，内网 API 返回 503。公网回调当时只接收 Apple Sandbox，Google 路径返回 404。Admin 支持按订阅、一次性商品、退款和通道测试查询。
