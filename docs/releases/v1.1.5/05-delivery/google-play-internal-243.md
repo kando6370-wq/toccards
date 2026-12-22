@@ -44,3 +44,25 @@
 北京时间 09:24，生产后台「谷歌通知消息 → 通道测试」为 0 条。核实正式应用的 Play Console 已启用实时通知、未单设许可测试路由，向 `projects/tcg-card-2072d/topics/play-rtdn-prod` 发送一次测试通知。刷新后列表共 1 条，详情显示消息 ID `23980161236285771`、`TestNotification`、已收到测试通知（`received_test`），来源与生产主题一致，范围为 `production:google_play:com.cardai.tcg`，无最近错误。事件时间 01:25:01 UTC，入库时间 01:25:02 UTC，未关联订单。
 
 本次验证了 Play Console 经生产 Pub/Sub 到 Worker 及后台的投递。首次列表和详情已核实，按消息 ID 单独复查时后台要求重新登录；Cloud 主题权限面板加载失败，未独立核实 IAM 绑定。未重复授权或发布。通道测试不代替接入后的新首购或正式付费验收。
+
+
+## 2026-12-21 安装反馈本地处理
+
+- Android 登录后的账号详情已移除「Manage subscription in Google Play」。Android 兜底 Page／Modal 按钮上方移除计费行，Google Play 核实的价格、周期及续费说明在按钮下方显示。已发布的自定义说明和 iOS 原布局继续使用原逻辑。
+- 正式包许可测试首扣之前只会走正式环境策略，测试收入交付只支持 dev beta。新回归在修复前收到 `singular_delivery: false`，修复后同一订单可领取独立测试回执，交接后不再重复领取。事件名、启用范围及条件见[收入契约](../03-data-api/google-play.md#正式包许可测试收入)。
+- 只读请求从生产 Trending 和 Search 取 4 个卡牌 ID，4 个详情均返回成功。用与 243 相同的 Flutter 目录客户端和 Android 业务头在 Windows 复测，4 个真实响应均能解码。另在 Android API 36 只读模拟器用同一客户端对比原生 Cronet 和 Dart IO，两条路径各成功解码 4 张卡牌（Cronet 3.055–3.176 秒，IO 2.431–3.246 秒）。该探针使用独立 debug 安装访问生产只读目录，未覆盖 Play 正式签名包、用户网络或登录态。临时探针、APK 和只读模拟器已清理。现场反馈为任意卡牌均打不开。缺少失败设备的请求和登录态资产证据，当前只补充目录与资产分段诊断，尚无根因或收藏成功证据。首页 Performance 免费开放、个人中心仅皇冠符合已有存量免费策略，新增 Android 组合回归以存量免费策略从空文件夹进入搜索、打开详情并保存卡牌，收藏成功提示出现且无订阅拦截。此测试使用模拟数据，现场会话与收藏夹状态仍需复现。
+- 按归档 SHA-256 核对同一份 243 AAB，从 DEX、Manifest 和资源确认 Crashlytics Flutter 插件、原生 Registrar 和 mapping-file ID 均已打包。用 bundletool 回读最终 Manifest，确认正式包 `com.cardai.tcg`、构建号 243、Firebase 初始化 Provider 与 Crashlytics Registrar，并且没有显式关闭 Crashlytics 或 Firebase 默认采集。归档含 R8 映射和三个 ABI 的 Dart 符号。iOS 工程保留 Crashlytics 的 dSYM 上传阶段。未触发真机崩溃或核查 Firebase Console。
+- 本地采用 Flutter 3.47.9／Dart 3.13.7，`flutter analyze --no-pub` 和 Android Play、账号、订阅、卡牌详情与收藏相关 6 文件／454 项测试通过。Node 22.20.0 直接运行项目 Vitest 的 Google Play PostgreSQL 专项 25 项及 Workers TypeScript 类型检查均通过。额外已准入的季度 SKU 在补齐命名规则前返回空回执，修复后返回独立测试事件。代码复核通过，核对了 V1 兼容、测试／实付订单隔离、首次正金额、同安装去重、iOS 布局和诊断脱敏。未构建新正式包，未部署、推送或执行真机购买。待在 Play 许可测试设备与 Singular Testing Console 核对实际接收。生产发布预检使用现有 Admin 静态目录执行 Wrangler 4.106.0 `deploy --env prod --dry-run`，Worker 打包成功，临时制品已清理。目录 V1 合同、登录态卡牌资产及 Play 订阅三份服务端测试共 37 项通过。
+
+- 使用模拟 `singular-api` 平台通道补验正式包许可测试回执。`customRevenueWithAttributes` 收到 `yearly_Google_Prod_Test`、原币金额及订单标识和商品 ID。Flutter 的收入交接与 Google Play 控制器共 79 项测试通过，`flutter analyze --no-pub` 通过。模拟通道只能证明交接参数，Singular Testing Console 实际收件仍待验证。
+
+### 2026-12-21 Singular 生产 API 发布
+
+- 经用户授权，从本地 `main@e49e9175` 加未提交修复构建。线上旧版本 `e720cb04-4904-4d07-b1c6-cb28a9efefa4` 的脚本 SHA-256 为 `547efe7ed0795aa63c119b684e436e399849b9f396ddbb195673fb0b54480794`。与候选逐行对比，差异仅在 Google Play 收入回执及确认接口。候选 `271d5556-fced-4d42-beb0-7867baa99580` 的上传模块 SHA-256 `403c57b9a807a80e73cb07abcc8e0f89b2cb2fe2d9ff102582bb857c3ea3d30b` 与本地打包一致。新旧版本的 48 个绑定描述、运行时参数、Placement 和静态资源设置一致。
+- 候选通过部署 `6ac5bd59-0c84-45dd-8058-f291f28ea5d1` 以 0% 进行版本覆盖检查。北京时间 16:56:13，部署 `64951cea-1f40-403d-a5be-ea38a8980ce6` 切至 100%，已重新读取流量分配。`production-live-baseline.mjs` 发布前、候选和切流后均为 15/15，收入确认接口的无凭据请求在候选和正式版本均返回 401。两处后台分别对根路径、`index.html` 和 10 项引用资产核对 SHA-256，候选和切流后与各自发布前一致。
+- 本次只发布 API Worker。未推送 Git、部署 Pages、执行迁移或发布 App。现有 243 包可触发回执领取，仍需 Play 许可测试账号产生一笔新首扣，并在 Singular Testing Console 对照事件名、金额、币种和商品 ID。卡牌问题与空收藏夹仍需现场复现。
+
+### Android 调试制品验证
+
+- 用 Flutter 3.47.9、JDK 21.0.13 和 `config/test.json` 编译独立测试包。Flutter 构建入口及环境变量重试均在 Kotlin 增量缓存报错，随后直接以 Gradle `assembleDebug` 显式关闭 Kotlin 增量缓存并使用进程内编译，构建通过。`apkanalyzer apk summary` 确认为 `com.kando.kandoApp.beta`、`1.0.9+243`。APK 大小 234,671,725 字节，SHA-256 `ed23e8b338d0496a29a288d34f5529609cda3b794d903c4f4e24a7b605fc65c3`。未安装或上传。
+- 两个 Android 兜底展示入口均验证了 Lifetime 购买说明位于按钮下方，Play 控制器与 Singular 平台交接两份测试共 79 项通过。调试包用于本地检查，正式 Play 分发包和现场账号仍待验。

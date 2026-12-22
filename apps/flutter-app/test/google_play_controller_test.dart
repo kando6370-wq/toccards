@@ -14,7 +14,10 @@ import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_interface.dart';
 import 'package:kando_app/app/router.dart';
 import 'package:kando_app/app/theme.dart';
+import 'package:kando_app/features/card_detail/card_detail_controller.dart';
+import 'package:kando_app/features/collection/collection_controller.dart';
 import 'package:kando_app/features/home/home_controller.dart';
+import 'package:kando_app/features/search/search_controller.dart';
 import 'package:kando_app/features/profile/profile_page.dart';
 import 'package:kando_app/features/scan/scan_permissions.dart';
 import 'package:kando_app/features/subscription/subscription_page.dart';
@@ -35,6 +38,7 @@ import 'package:kando_app/shared/platform/app_commercial_policy.dart';
 import 'package:kando_app/shared/api/api_environment.dart';
 import 'package:kando_app/shared/portfolio/portfolio_api_client.dart';
 import 'package:kando_app/shared/portfolio/portfolio_providers.dart';
+import 'package:kando_app/shared/ui/toast.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -42,7 +46,10 @@ import 'subscription_display_fixtures.dart' show displayCopyDto, displayDto;
 import 'support/home_fixture_asset_bundle.dart';
 import 'support/in_memory_auth_storage.dart';
 import 'support/load_inter_fonts.dart';
+import 'support/mock_card_detail_repository.dart';
+import 'support/mock_collection_repository.dart';
 import 'support/mock_home_repository.dart';
+import 'support/mock_search_repository.dart';
 
 AuthSession _session(String id, [OwnerType ownerType = OwnerType.user]) =>
     AuthSession(
@@ -362,7 +369,16 @@ void main() {
       retry: (_, _) => null,
       overrides: [
         authControllerProvider.overrideWith(_Auth.new),
+        cardDetailRepositoryProvider.overrideWithValue(
+          const MockCardDetailRepository(),
+        ),
+        collectionRepositoryProvider.overrideWithValue(
+          const MockCollectionRepository(),
+        ),
         homeRepositoryProvider.overrideWithValue(const MockHomeRepository()),
+        searchRepositoryProvider.overrideWithValue(
+          const MockSearchRepository(),
+        ),
         portfolioApiClientProvider.overrideWithValue(PortfolioApiClient(dio)),
         profileVersionProvider.overrideWith((_) async => '1.0.8'),
         scanQuotaControllerProvider.overrideWith(_ExhaustedQuota.new),
@@ -659,12 +675,18 @@ void main() {
         await tester.tap(lifetime);
         await tester.pumpAndSettle();
         expect(find.text('Lifetime'), findsOneWidget);
-        expect(find.text('USD 79.99, one-time purchase.'), findsOneWidget);
+        final terms = find.text('USD 79.99, one-time purchase.');
+        expect(terms, findsOneWidget);
         expect(
           tester.getRect(lifetime).bottom,
           lessThanOrEqualTo(tester.getRect(footer).top),
         );
         final checkout = find.byKey(const Key('subscription-purchase-button'));
+        expect(
+          tester.getTopLeft(terms).dy,
+          greaterThan(tester.getBottomLeft(checkout).dy),
+          reason: 'Fallback purchase terms belong below the checkout button.',
+        );
         expect(find.text('New subscriptions unavailable'), findsOneWidget);
         expect(tester.widget<FilledButton>(checkout).onPressed, isNull);
         expect(billing.launched, isNull);
@@ -691,6 +713,20 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   }
+
+  testWidgets(
+    'signed-in Android account leaves purchase management to the subscription page',
+    (tester) async {
+      await tester.runAsync(controller);
+      await openRoute(tester, '/account');
+      expect(container.read(playPolicyProvider).current?.package, isNotNull);
+      expect(find.byKey(const Key('account-content-list')), findsOneWidget);
+      expect(find.text('Manage subscription in Google Play'), findsNothing);
+      expect(find.text('Log Out'), findsOneWidget);
+      expect(find.text('Delete Account'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   test(
     'Lifetime checkout rejects a missing or changed buy option and price',
@@ -755,7 +791,17 @@ void main() {
       await openRoute(tester, '/subscription');
       expect(find.text('Monthly'), findsNWidgets(2));
       expect(find.text('Weekly'), findsNothing);
-      expect(find.textContaining('every 1 month'), findsWidgets);
+      expect(
+        find.byKey(const Key('subscription-billing-summary')),
+        findsNothing,
+      );
+      final terms = find.textContaining('every 1 month until canceled');
+      final button = find.byKey(const Key('subscription-purchase-button'));
+      expect(terms, findsOneWidget);
+      expect(
+        tester.getTopLeft(terms).dy,
+        greaterThan(tester.getBottomLeft(button).dy),
+      );
       final play = container.read(playPolicyProvider.notifier);
       await tester.runAsync(() async {
         final selected = (await play.choices(
@@ -1842,6 +1888,53 @@ void main() {
         'Lifetime',
       ]);
     },
+  );
+
+  testWidgets(
+    'Android legacy-free users can search and collect a card from an empty folder without subscribing',
+    (tester) async {
+      server.legacyFree = true;
+      server.verifiedBuild = 243;
+      await tester.runAsync(controller);
+      final router = await openRoute(tester, '/collection');
+      final collection = container.read(collectionControllerProvider.notifier);
+      expect(await collection.selectFolder('empty'), isTrue);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Start your portfolio'), findsOneWidget);
+      expect(
+        find.byKey(const Key('collection-premium-top-entry')),
+        findsNothing,
+      );
+      await tester.tap(find.text('SEARCH A CARD'));
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/search');
+
+      await tester.tap(find.text('Squirtle').first);
+      await tester.pumpAndSettle();
+      final add = find.byKey(
+        const Key('card-detail-add-to-portfolio-squirtle'),
+      );
+      await tester.ensureVisible(add);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('card-detail-item-submit')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('card-detail-add-item-sheet')), findsNothing);
+      expect(
+        container
+            .read(cardDetailControllerProvider('squirtle'))
+            .detail
+            .isCollected,
+        isTrue,
+      );
+      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+      expect(find.byType(KandoCenteredSuccessToast), findsOneWidget);
+      await tester.pump(kandoCenteredSuccessToastDuration);
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   for (final ownerType in OwnerType.values) {

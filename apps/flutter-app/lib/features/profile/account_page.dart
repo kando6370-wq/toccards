@@ -1,6 +1,4 @@
 import 'package:flutter/material.dart';
-import '../subscription/google_play_page.dart';
-import '../subscription/google_play_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kando_app/shared/ui/kando_modal.dart';
@@ -109,9 +107,6 @@ class _AccountContent extends ConsumerWidget {
         ),
         const SizedBox(height: 32),
         _SectionLabel('Management'),
-        if (activeSession.platform == AppPlatform.android && ref.watch(playPolicyProvider).current?.package != null)
-          TextButton(onPressed: () => managePlaySubscription(ref.read(playPolicyProvider).current), child: const Text('Manage subscription in Google Play')),
-
         const SizedBox(height: 8),
         Row(
           children: [

@@ -974,3 +974,49 @@ it("delivers a verified beta test charge before cron without opting live revenue
   await syncOrder(beta,target,"live","GPA.beta.live");
   expect(await claim()).toBeNull();
 });
+
+it.each([
+  {basePlanId:"cardai-yearly",configuredEvent:null,event:"yearly_Google_Prod_Test"},
+  {basePlanId:"cardai-quarterly",configuredEvent:"quarterly_card",event:expect.stringMatching(/^quarterl_[a-f0-9]{6}_Google_Prod_Test$/)},
+])("hands off a production-package test purchase for $basePlanId without the live SDK cutover", async ({basePlanId,configuredEvent,event}) => {
+  const bindings = {...env, APP_ENVIRONMENT:"production" as const, GOOGLE_PLAY_PACKAGE_NAME:"com.cardai.tcg"};
+  const target = googlePlayScope(bindings)!;
+  const buyer = await accountRef(bindings,target,owner.owner_id);
+  const auth = await signAccessToken({owner_type:"user",owner_id:"android",session_id:"new-install"},env.JWT_SECRET);
+  const headers = {Authorization:`Bearer ${auth}`,"Content-Type":"application/json"};
+  const installation = crypto.randomUUID(), purchaseToken = `formal-test-${basePlanId}`, orderId = `GPA.formal-test.${basePlanId}`;
+  const productId = "cardai.pro";
+  if (configuredEvent) {
+    await db.query("INSERT INTO google_play_product(scope,product_id,base_plan_id,revenue_event) VALUES($1,$2,$3,$4)",
+      [target,productId,basePlanId,configuredEvent]);
+  }
+  const chargedAt = "2026-12-18T06:40:33.000Z";
+  fixtureResponse = url => {
+    if (url.endsWith(`/tokens/${purchaseToken}`)) return Response.json({
+      kind:"androidpublisher#subscriptionPurchaseV2",testPurchase:{},startTime:past,
+      subscriptionState:"SUBSCRIPTION_STATE_ACTIVE",acknowledgementState:"ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+      externalAccountIdentifiers:{obfuscatedExternalAccountId:buyer},
+      lineItems:[{...plan,productId,offerDetails:{basePlanId},latestSuccessfulOrderId:orderId}],
+    });
+    if (url.endsWith(`/orders/${orderId}`)) return Response.json({
+      orderId,purchaseToken,total:usd("4",990000000),orderHistory:{processedEvent:{eventTime:chargedAt}},
+      lineItems:[{productId,subscriptionDetails:{basePlanId,servicePeriodStartTime:past,
+        servicePeriodEndTime:future,offerPhaseDetails:{baseDetails:{}}}}],
+    });
+  };
+  await syncPurchase(bindings,target,purchaseToken,owner.owner_id);
+  const hash = await playDigest(bindings,target,"token",purchaseToken);
+  await db.query(`INSERT INTO google_play_session_inventory(session_id,scope,revision,token_hashes) VALUES('new-install',$1,1,$2)
+    ON CONFLICT(session_id,scope) DO UPDATE SET token_hashes=excluded.token_hashes`, [target,JSON.stringify([hash])]);
+  const policy = await app.request("/api/v1/entitlements/google/play",{headers},bindings);
+  expect(await policy.json()).toMatchObject({data:{singular_delivery:true}});
+  const path = "/api/v1/entitlements/google/attribution";
+  const claim = (body:object) => app.request(path,{method:"POST",headers,body:JSON.stringify(body)},bindings);
+  const response = await claim({installation_id:installation});
+  expect([response.status,await response.json()]).toMatchObject([200,{data:{receipt:{
+    scope:`${target}:test`,order_id:orderId,event_name:event,currency:"USD",amount_micros:"4990000",
+  }}}]);
+  expect((await db.query("SELECT scope FROM google_play_first_charge WHERE order_id=$1",[orderId])).rows).toEqual([{scope:`${target}:test`}]);
+  await claim({installation_id:installation,handed_off_order:orderId});
+  expect(await (await claim({installation_id:installation})).json()).toMatchObject({data:{receipt:null}});
+});

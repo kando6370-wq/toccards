@@ -7,7 +7,12 @@ import { utc } from "./purchases";
 
 // Test receipts have a separate cutover and namespace, including on rollback to a live-only API.
 export function testRevenueFrom(env: Env) {
-  return googlePlayScope(env) === "development:google_play:com.kando.kandoApp.beta"
+  const scope = googlePlayScope(env);
+  if (scope === "production:google_play:com.cardai.tcg") {
+    // The production package opened metering and sales on December 18, 2026.
+    return "2026-12-18T00:00:00.000Z";
+  }
+  return scope === "development:google_play:com.kando.kandoApp.beta"
     ? utc(env.GOOGLE_PLAY_SINGULAR_TEST_FROM) : null;
 }
 
@@ -88,15 +93,29 @@ export async function syncOrder(env: Env, scope: string, store: string, id: stri
       .bind(event.key, event.kind, event.at, event.amount, event.amount !== null && fx ? divideAndRoundMicros(event.amount, fx.rate) : null, ...params, revision)),
     ...(sdkFrom ? [db.prepare(`INSERT INTO google_play_first_charge
       (scope, chain_id, order_id, owner_id, product_id, event_name, currency, amount_micros, charged_at)
-      SELECT ?, p.chain_id, o.order_id, p.owner_id, o.product_id, COALESCE(product.revenue_event,defaults.event_name), o.currency, e.amount_micros, e.event_at
+      SELECT ?, p.chain_id, o.order_id, p.owner_id, o.product_id, revenue.event_name, o.currency, e.amount_micros, e.event_at
       FROM google_play_order o JOIN google_play_order_event e USING(scope,store_kind,order_id)
       JOIN google_play_purchase p ON p.scope=o.scope AND p.token_hash=o.token_hash AND p.store_kind=o.store_kind
       LEFT JOIN google_play_product product ON product.scope=p.scope AND product.product_id=o.product_id
         AND product.base_plan_id=o.base_plan_id AND product.offer_id=o.period_offer_id
-      LEFT JOIN (VALUES ('cardai-dev-weekly-auto-v2','weekly_Google_Test'), ('cardai-dev-yearly-auto-v2','yearly_Google_Test'))
-        defaults(plan,event_name) ON o.store_kind='test' AND o.product_id='cardai.dev' AND o.base_plan_id=defaults.plan AND o.period_offer_id=''
+      LEFT JOIN (VALUES
+        ('production:google_play:com.cardai.tcg','cardai.pro','cardai-weekly','','weekly_Google','weekly_Google_Prod_Test'),
+        ('production:google_play:com.cardai.tcg','cardai.pro','cardai-yearly','','yearly_Google','yearly_Google_Prod_Test'),
+        ('production:google_play:com.cardai.tcg','cardai.lifetime','','lifetime','lifetime_Google','lifetime_Google_Prod_Test'),
+        ('development:google_play:com.kando.kandoApp.beta','cardai.dev','cardai-dev-weekly-auto-v2','','weekly_Google_Dev','weekly_Google_Test'),
+        ('development:google_play:com.kando.kandoApp.beta','cardai.dev','cardai-dev-yearly-auto-v2','','yearly_Google_Dev','yearly_Google_Test'),
+        ('development:google_play:com.kando.kandoApp.beta','cardaidev1.lifetime','','lifetime','lifetime_Google_Dev','lifetime_Google_Test')
+      ) defaults(scope,product,plan,offer,live_event,test_event)
+        ON o.scope=defaults.scope AND o.product_id=defaults.product AND o.base_plan_id=defaults.plan AND o.period_offer_id=defaults.offer
+      CROSS JOIN LATERAL (SELECT CASE
+        WHEN o.store_kind='live' THEN COALESCE(product.revenue_event,defaults.live_event)
+        WHEN o.scope='production:google_play:com.cardai.tcg' THEN COALESCE(defaults.test_event,
+          LEFT(product.revenue_event,8) || '_' ||
+          LEFT(md5(concat_ws('/',o.product_id,o.base_plan_id,o.period_offer_id)),6) || '_Google_Prod_Test')
+        ELSE COALESCE(product.revenue_event,defaults.test_event)
+      END AS event_name) revenue
       WHERE o.scope=? AND o.store_kind=? AND o.token_hash=? AND p.previous_hash IS NULL AND NOT p.superseded
-        AND (product.revenue_event IS NOT NULL OR defaults.event_name IS NOT NULL)
+        AND revenue.event_name IS NOT NULL
         AND p.owner_id IS NOT NULL AND e.kind='charge' AND e.amount_micros>0 AND e.event_at>=? AND o.currency IS NOT NULL
         AND NOT o.free_trial AND ((p.base_plan_id='' AND o.base_plan_id='' AND o.order_id=p.latest_order_id) OR o.period_start=p.started_at OR EXISTS (
           SELECT 1 FROM google_play_order trial JOIN google_play_order_event t USING(scope,store_kind,order_id)

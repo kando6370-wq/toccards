@@ -240,10 +240,15 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         ? selectedCard.product.billingSummary
         : selectedCard.billingNote;
     final playDisclosure = [
+      if (_play &&
+          display?.config?.isLocalFallback == true &&
+          billingNote.trim().isNotEmpty)
+        billingNote,
       if (_play && playPolicy?.legacyFree == true)
         'Your existing free features stay available without a subscription.',
       if (_play &&
           selectedCard != null &&
+          display?.config?.isLocalFallback != true &&
           !selectedCard.copy.autoBillingNote &&
           billingNote.trim().isNotEmpty)
         selectedCard.product.billingSummary,
@@ -349,7 +354,7 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           if (display != null &&
-              (_play || display.config?.isLocalFallback != true) &&
+              display.config?.isLocalFallback != true &&
               selectedCard != null &&
               billingNote.trim().isNotEmpty) ...[
             Text(
