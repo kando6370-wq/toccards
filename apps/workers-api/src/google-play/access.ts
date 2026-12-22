@@ -62,10 +62,12 @@ export async function googlePlayAccess(env: Env, owner: AuthenticatedOwner, head
   const devMetering = scope === "development:google_play:com.kando.kandoApp.beta" &&
     env.ANDROID_INTEGRITY_ALLOW_DEVELOPMENT === "true" && headers?.get("X-Play-Dev-Metering") === "1" &&
     row.version_code === null && (row.minimum_build === null || row.metering_enabled);
-  const metered = !row.legacy && (licensedBilling || devMetering);
+  // From Play build 244, a historic free snapshot no longer exempts the account from metering.
+  const legacyFree = row.legacy && (row.version_code === null || row.version_code < 244);
+  const metered = !legacyFree && (licensedBilling || devMetering);
   const canPurchase = Boolean(licensedBilling && row.sales_enabled && !row.product_id);
   return {
-    access_policy: row.legacy ? "legacy_free" : metered ? "metered" : "free_launch",
+    access_policy: legacyFree ? "legacy_free" : metered ? "metered" : "free_launch",
     inventory_revision: row.inventory_revision, verified_build: row.version_code, sales_available: canPurchase,
     can_purchase: canPurchase,
     premium: row.product_id !== null, expires_at: row.expires_at, auto_renew: row.auto_renew,

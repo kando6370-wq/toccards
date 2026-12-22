@@ -31,10 +31,7 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
                   ? DisplayProductType.nonConsumable
                   : DisplayProductType.subscription,
               isDefault: plan['is_default'] as bool,
-              copy: SubscriptionCopy(
-                name: plan['label'] as String,
-                cta: plan['base_plan_id'] == '' ? 'BUY NOW' : '',
-              ),
+              copy: SubscriptionCopy(name: plan['label'] as String),
               offlinePrice: 'Price unavailable',
               offlineFullPrice: '',
             ),

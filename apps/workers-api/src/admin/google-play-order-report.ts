@@ -46,7 +46,9 @@ SELECT o.order_id AS id, 'Android' AS platform, o.owner_id AS uid, o.original_tr
     WHEN o.free_trial AND o.paid_micros = 0 THEN 'trial'
     WHEN o.paid_micros > 0 AND o.paid_count > 1 THEN 'renewal'
     WHEN o.paid_micros > 0 AND o.trial_count > 0 THEN 'trial_conversion'
-    WHEN o.paid_micros > 0 AND o.period_start = o.started_at AND o.previous_hash IS NULL THEN 'initial_purchase'
+    WHEN o.paid_micros > 0 AND o.previous_hash IS NULL AND (
+      (o.period_start <= o.started_at AND o.started_at < o.period_end)
+      OR (o.period_end IS NULL AND o.period_start = o.started_at)) THEN 'initial_purchase'
     WHEN o.paid_at IS NOT NULL THEN 'charged'
     ELSE 'unreconciled' END AS order_status,
   CASE WHEN p.state IN ('ACTIVE', 'CANCELED', 'IN_GRACE_PERIOD') AND p.expires_at::timestamptz <= NOW() THEN 'EXPIRED'

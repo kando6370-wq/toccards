@@ -96,6 +96,23 @@ it("combines Apple and Play once per order, calculates complete totals before gl
   expect(await data(`${base}?environment=Production`)).toMatchObject({ total: 1, items: [{ order_id: "live", uid: "android-uid", install_time: stamp(2) }] });
 });
 
+it("reports the Play first charge when access begins inside, but not at the end of, the order period", async () => {
+  const path = `${base}?platform=Android&environment=Production`;
+  await db.exec("BEGIN");
+  try {
+    const startedAt = new Date(Date.parse(stamp(4)) + 242).toISOString();
+    await db.prepare("UPDATE google_play_purchase SET started_at=? WHERE scope=? AND token_hash='live'").bind(startedAt, playScope).run();
+    const setEnd = (end: string) => db.prepare("UPDATE google_play_order SET period_end=? WHERE scope=? AND order_id='live'")
+      .bind(end, playScope).run();
+    await setEnd(stamp(5));
+    expect(await data(path)).toMatchObject({ items: [{ order_id: "live", order_status: "initial_purchase" }] });
+    await setEnd(startedAt);
+    expect(await data(path)).toMatchObject({ items: [{ order_id: "live", order_status: "charged" }] });
+  } finally {
+    await db.exec("ROLLBACK");
+  }
+});
+
 it("keeps the guest order tied to its original Android installation after the installation UID changes", async () => {
   const path = `${base}?platform=Android&order_id=paid`;
   await db.exec("BEGIN");

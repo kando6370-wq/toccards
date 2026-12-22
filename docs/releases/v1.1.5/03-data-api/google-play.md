@@ -2,7 +2,7 @@
 
 安装证明使用 Play Integrity 已核实的包名、签名、构建号和时间。首次游客会话写入 PostgreSQL，邮箱注册、登录和 Google 登录从当前安装的可信会话承接证明。已有会话可在 `POST /api/v1/entitlements/google/installation` 提交绑定当前会话的新证明。旧版请求仍使用原认证格式。Linux dev 的安装证明豁免仅用于认证，计费构建身份需要真实 Play 证明。
 
-`0019_google_play_subscriptions.sql` 为业务环境和 Google package 创建独立的配置、存量资格、购买、订单、通知和审计存储。先在相应环境迁移，再发布调用这些表的服务。回退应用版本时保留表和已入账事实。`GOOGLE_PLAY_PACKAGE_NAME` 与 `APP_ENVIRONMENT` 共同确定 scope。批准存量截止时间和首个计费构建后，通过参数化的 `google_play_prepare_rollout(scope, cutoff, first_build)` 一次性快照该环境的 Android 空间。`metering_enabled` 控制新版额度，`sales_enabled` 控制新售，默认均关闭。新额度只统计预留时记录了本批次的免费扫描。新售取决于计费和新售开关、当前会话的可信构建号，以及是否已有有效购买。`legacy_free` 只决定免费能力，符合新售条件的存量游客及注册账号也能主动购买。Android 游客及注册账号通过 Google 验单后，有效的测试购买与正式购买使用相同的会话权益规则。订单按 Google 返回的 `test` 或 `live` 分类，正式收入归因只使用正式交易。
+`0019_google_play_subscriptions.sql` 为业务环境和 Google package 创建独立的配置、存量资格、购买、订单、通知和审计存储。先在相应环境迁移，再发布调用这些表的服务。回退应用版本时保留表和已入账事实。`GOOGLE_PLAY_PACKAGE_NAME` 与 `APP_ENVIRONMENT` 共同确定 scope。批准存量截止时间和首个计费构建后，通过参数化的 `google_play_prepare_rollout(scope, cutoff, first_build)` 一次性快照该环境的 Android 空间。`metering_enabled` 控制新版额度，`sales_enabled` 控制新售，默认均关闭。新额度只统计预留时记录了本批次的免费扫描。新售取决于计费和新售开关、当前会话的可信构建号，以及是否已有有效购买。从可信计费构建 244 起，旧快照不再产生 `legacy_free` 豁免，已计量的游客和注册账号均取 `metered`。低版本兼容和未获可信构建的安装仍按原规则处理。Android 游客及注册账号通过 Google 验单后，有效的测试购买与正式购买使用相同的会话权益规则。订单按 Google 返回的 `test` 或 `live` 分类，正式收入归因只使用正式交易。
 
 迁移 `0024_drop_google_play_test_space.sql` 删除旧测试名单。发布时先备份并切换到已移除名单查询的 API，再执行该迁移。kd201 的自动部署先执行随包迁移，连续提供服务时分两次发布，先更新 API，再发布删表迁移。回滚到仍依赖名单的 API 时，先从备份恢复名单表及原登记记录。此前因名单受阻的订单可在原账号点 Restore，按 Google 当前返回的购买状态重新验单。
 
@@ -155,7 +155,7 @@ Google 按完整订单号合并账务事件。订单时间取最近的成功退�
 
 Android 的 Firebase 收入使用 Play 与 Analytics 的自动集成。Flutter 的 Apple 手动收入通道继续只处理 App Store 交易。若选择 **Singular SDK** 作为 Google 首次付费的上报方，财务先核对该应用的现有自动导入，再在对应环境设置 `GOOGLE_PLAY_SINGULAR_SDK_FROM` 为 UTC 切换时间，例如 `2026-12-01T00:00:00Z`。默认关闭。时间只用于划分上报责任，实际启用日由运营确定。
 
-正式收入只接受 Google 已验证的正式订单、已处理且大于零的金额，以及能由商店服务周期确定的首次付费。已核实的免费试用转付费也可生成一次回执，即使两个订单倒序到达。商品准入配置优先提供正式事件名。周、年和 Lifetime 的兜底 SKU 缺少配置时，正式包使用 `weekly_Google`、`yearly_Google`、`lifetime_Google`，dev 使用相应的 `_Google_Dev` 事件。正式 SDK 上报仍按原切换时间生效。事件键包含业务环境、商店、包名和完整订单号。当前 Android 账号下的一个安装负责交给 Singular，回执确认中断后由同一安装重试，另一台设备恢复购买不会重新发送。SDK 本地接收和供应商后台入账分别验收。续费及退款记录以服务端账本为准。
+正式收入只接受 Google 已验证的正式订单、已处理且大于零的金额，以及能由商店服务周期确定的首次付费。订阅的首期按 `period_start <= started_at < period_end` 判断。若缺少结束时间，仅沿用起点完全相等的旧判定。后台订单的首次付款分类使用同一首期判断。若首期为已核实的零元试用，仅其结束时间与下一付费期起点相接的正金额扣款可生成首扣回执，支持两笔订单倒序到达。商品准入配置优先提供正式事件名。周、年和 Lifetime 的兜底 SKU 缺少配置时，正式包使用 `weekly_Google`、`yearly_Google`、`lifetime_Google`，dev 使用相应的 `_Google_Dev` 事件。正式 SDK 上报仍按原切换时间生效。事件键包含业务环境、商店、包名和完整订单号。当前 Android 账号下的一个安装负责交给 Singular，回执确认中断后由同一安装重试，另一台设备恢复购买不会重新发送。SDK 本地接收和供应商后台入账分别验收。续费及退款记录以服务端账本为准。
 
 <a id="dev-beta-singular"></a>
 ### dev 内测收入（2026-12-21）
@@ -165,9 +165,41 @@ Android 的 Firebase 收入使用 Play 与 Analytics 的自动集成。Flutter �
 - **交付。** 复用 V1 的 `singular_delivery` 与 `POST /entitlements/google/attribution`。没有可领回执时，最多即时核查一笔当前会话已验单、属于本付款空间且尚未对账的测试订单。报价和客户端自报金额不能作为收入。定时对账先写入时只读其已提交结果。Flutter 在同一会话合并重叠的回执查询，不阻塞购买成功反馈。
 - **验收。** 用 Play 安装的 beta 包发起新的许可测试购买，在 dev 订单统计选择「测试购买」，对照测试设备的 Singular Testing Console 收入事件名、币种和金额。恢复购买不重复记账。服务端 `sdk_handoff_at` 只表示客户端确认交接，不证明供应商已入账。见[本地复验和未验证项](../05-delivery/android-install-regression-20261210.md#dev-beta-240-regression)。
 
+<a id="play-244-feedback"></a>
+
+### 244 内测反馈：历史豁免与 Singular 首扣（2026-12-22）
+
+- 生产只读检查（`transaction_read_only=on`）：计量和新售开启，最低可信构建为 241。截图账号在 244 的会话清单为空，无有效购买，但命中历史免费快照。旧逻辑即使 `premium=false` 仍返回 `legacy_free`，使首页没有皇冠且高级功能仍可用。用户明确取消当前版本豁免后，服务端从可信计费构建 244 起统一计量。旧包兼容、V1 字段、原付款空间、存量记录和两个开关均不修改。无需迁移。
+- 客户端：Android 账号详情和购买按钮下方不再出现两处额外说明，商店计费摘要照常保留。首页下拉原来只刷新资产，现同时重新核验 Play 购买。空 Restore、重新登录和冷启动沿用同一会话核验，不将网络错误判作无购买。iOS 不变。
+- 正式包测试环境的三笔首购，服务周期分别早于订阅生效时间 285、360、242 毫秒，旧 SQL 的精确相等判断漏掉全部三笔。按上述半开区间对照，三笔首购均命中，六笔续期均不命中。12 月 22 日的周订阅为游客订单，已收到到期通知且 `granted=false`。三笔首购均未生成首扣回执。不能据此认定当天订单属于截图邮箱账号。Singular Testing Console 可见当天正式包会话，未见对应收入。修复仅更正首期匹配，不放宽金额、试用、商品、归属、时间开关与去重条件，不主动补账。
+- 修复前，Flutter 复现两处文案和下拉后未恢复皇冠，PostgreSQL 回归复现 244 登录后命中 `legacy_free`、周订阅及试用转付费回执为空。代码审查另发现后台把有毫秒差的首购归为普通扣款，且仅改用区间会漏掉缺少结束时间、起点相同的历史订单。两项先复现失败，再同步更正。复审已核对 243／244／245、游客升级、空清单与迟到验单、服务期终点、续期、试用和回执去重，未发现阻断项。
+- 本地验证（Windows，Node 22.23.4、pnpm 11.28.10、Flutter 3.47.9、Dart 3.13.7，以下最终命令均退出 0）：`pnpm --filter @kando/workers-api test` 定向运行 `src/google-play`、`src/entitlements`、`src/portfolio`、扫描路由及 Android 额度、平台身份及账号流程、Android 价格历史和订单报表（`--maxWorkers=2`），36 文件 377 项通过。`flutter test --no-pub --reporter expanded` 覆盖 `subscription_*_test.dart`、Google Play、账号、首页、平台策略、启动、皇冠、Singular 和扫描额度，25 文件 570 项通过。`flutter analyze --no-pub`、Workers `type-check`、根 `pnpm lint`／`pnpm type-check`、`pnpm test:app-compatibility`（当前 API 8 项，1.0.4／1.0.5 各 24 项源码合同）和 `wrangler deploy --env prod --dry-run` 通过。后者复用现有 Admin 静态产物，未发布。
+- 生效与未验证范围：生产 API 发布后已有可信 244 会话重新核验即可使用新策略；账号文案和首页下拉需要新 Android 包。现有定时对账可能重新识别历史首扣，但回执仍受付款空间、有效账号和安装绑定约束，不保证历史补发。本轮未部署、未修改生产数据、未发包。未连接 Android 设备，Windows 未构建 iOS；需由内测人员在修复版 Play 安装上验证真实购买、过期、空 Restore、重启和重登，并由运营核对 Singular 实收及去重，自动化不替代实机验收。
+
+<a id="play-244-prod-api"></a>
+
+### 244 订阅与首扣修复生产发布（2026-12-22）
+
+北京时间 15:36:25，`toccards-api-prod` 的部署 `763786c4-dffe-47c1-9d51-244edce219b6` 将 Worker `51396774-6f2a-4517-aee9-a64dbeaa5c20` 切至 100%。来源为 `main@6ba70475` 加本地未提交修复。与回退版本 `271d5556-fced-4d42-beb0-7867baa99580` 的实际脚本相比，仅变更 244 起的计量、Play 首扣回执与后台首购分类。线上脚本 2,421,460 字节，SHA-256 `162644fc443ee82e8b320294ef7e67c44ee91f17f6b14b36e4e9935f6fb5e865`，与冻结产物逐字节一致。
+
+- 候选以 0% 流量部署（`e00f0f71-d261-45d7-b3fc-b7024f40e8fb`）。切流前、带候选版本覆盖头和切流后的 15 项只读检查均通过，含双端配置、订阅商品、鉴权及 CORS；状态码和响应体哈希一致。两个 Admin 入口各 12 个 URL（根、入口文件和 10 个静态资源）的哈希各自不变。仅上传 API 脚本，未替换线上 Admin 静态文件或重发 Pages。
+- 48 项绑定描述符（含 26 个 Secret 名称及四项 Google 推送绑定）、运行时、资产配置、Smart Placement 和缓存配置与原版本一致，定时任务回读为 `*/5 * * * *`。未读取 Secret 明文，未执行迁移、手工补账或修改计费与新售开关。已安装的可信 244 会话可在联网重查时获取新策略。线上检查不等于新购买、RTDN 实际投递、Singular 收件或设备验收。
+
 ### 正式包许可测试收入
 
-`production:google_play:com.cardai.tcg` 的周、年及 Lifetime 兜底 SKU，许可测试首扣从 2026-12-18 00:00 UTC 开始可生成 `:test` 回执。事件分别为 `weekly_Google_Prod_Test`、`yearly_Google_Prod_Test`、`lifetime_Google_Prod_Test`。内置 SKU 的测试事件独立于商品事件配置。其他已准入的 SKU 用配置的事件名前八字符、商品／基础方案／优惠标识的六位摘要和 `_Google_Prod_Test` 后缀生成不超过 32 字符的测试事件名。两者均独立于 Page／Modal 发布状态和正式 SDK 切换时间。验单、正金额、同安装交付和订单去重沿用 V1。零元试用不生成收入，生产实付和 Apple 继续使用各自的收入通道。需用 Play 内测安装发起许可测试购买，在 Singular Testing Console 逐笔核对事件名、金额和币种。
+`production:google_play:com.cardai.tcg` 的周、年及 Lifetime 兜底 SKU，许可测试首扣从 2026-12-18 00:00 UTC 开始可生成 `:test` 回执。事件分别为 `weekly_Google_Prod`、`yearly_Google_Prod`、`lifetime_Google_Prod`。内置 SKU 的测试事件独立于商品事件配置。其他已准入的 SKU 用配置的事件名前八字符、商品／基础方案／优惠标识的六位摘要和 `_Google_Prod` 后缀生成不超过 27 字符的测试事件名。两者均独立于 Page／Modal 发布状态和正式 SDK 切换时间。验单、正金额、同安装交付和订单去重沿用 V1。零元试用不生成收入，生产实付和 Apple 继续使用各自的收入通道。需用 Play 内测安装发起许可测试购买，在 Singular Testing Console 逐笔核对事件名、金额和币种。
+
+按 [245 内测反馈](../05-delivery/google-play-internal-245.md#play-245-feedback)，正式包许可测试事件不再追加 `_Test`。`POST /api/v1/entitlements/google/attribution` 对该包 `:test` 作用域内尚未交接的旧回执，仅在返回时将末尾 `_Google_Prod_Test` 转为 `_Google_Prod`。保留原始记录、安装绑定及 `scope/order_id` 去重键，已交接的收入不重发。dev beta 的 `_Google_Test`、正式实付配置和 Apple 事件均不变。
+
+<a id="play-245-prod-api"></a>
+
+### 245 正式包 Singular 事件改名生产发布（2026-12-22）
+
+北京时间 17:05:40，`toccards-api-prod` 部署 `d9247cb4-cb5d-4b6c-96a3-5138091a40a5` 将 Worker `4ae90d27-4488-4173-991f-199ac9fcc2c3` 切至 100%。构建来自 `main@6ba70475` 加本地未提交改动。与切流前版本 `51396774-6f2a-4517-aee9-a64dbeaa5c20` 的实际脚本相比，仅修改上述正式包许可测试事件名及未交接旧回执的返回值。新脚本 2,421,734 字节，SHA-256 `0a8307f6624268b3ff83ca7652f5c0235690faca2c2e946a86876c8471ba6630`，与批准产物一致。
+
+- 发布前复跑 Google Play 订阅 PostgreSQL 测试 27 项、当前 API 兼容合同 8 项、旧版 1.0.4 和 1.0.5 源码合同各 24 项，均通过。上传后发现内容下载接口返回最新上传件，不能用来判断流量。以部署记录确定实际版本与占比，再核对版本 ETag、上传前冻结的旧脚本及新脚本字节。
+- 先以 0% 流量部署候选（`2274587e-f230-44b8-9089-c367fd241c32`）。发布前、指定候选版本及切流后分别通过 15 项只读检查，双端配置、订阅、鉴权及 CORS 的状态码和响应体哈希一致。两个 Admin 入口各 12 个 URL 的哈希各自不变，未发布 Pages 或替换静态资源。带新查询参数的健康检查返回 `ok`。
+- 48 项绑定描述符（含 26 个 Secret 名称和四项 Google 推送绑定）、运行时、资产、Smart Placement、缓存配置均匹配，定时任务仍为 `*/5 * * * *`。没有执行迁移、主动补报或修改收入开关。已交接事件不会改名或重发；新首扣实际收件和 RTDN 真实投递须另验。
 
 ### Android 游客订单安装时间核对（2026-12-07）
 

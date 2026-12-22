@@ -184,7 +184,7 @@ it("grants verified test purchases to their bound account on purchase and restor
       .toMatchObject({store_kind:"test",token_encrypted:expect.not.stringContaining("test-purchase")});
   } finally { testPurchase = false; }
 });
-it("follows this session's Play purchases across guest and email login without moving the order", async () => {
+it("meters legacy spaces on build 244 across guest and email login without moving the Play order", async () => {
   const pkg = 'com.fixture.current', certificate = 'A'.repeat(43);
   const bindings = { ...env, GOOGLE_PLAY_PACKAGE_NAME:pkg, ANDROID_PLAY_PACKAGE_NAME:pkg,
     ANDROID_PLAY_CERTIFICATE_SHA256_DIGESTS:certificate, ANDROID_PLAY_SERVICE_ACCOUNT_EMAIL:'current@fixture.invalid',
@@ -194,7 +194,8 @@ it("follows this session's Play purchases across guest and email login without m
   await db.query("INSERT INTO anonymous_account(id,device_id,platform,status,created_at) VALUES($1,$1,'android','active',$2)", [guest,past]);
   await db.query('SELECT google_play_prepare_rollout($1,$2,222)',[target,past]);
   await db.query('UPDATE google_play_rollout SET metering_enabled=true WHERE scope=$1',[target]);
-  const build = {package_name:pkg, version_code:235, certificate_digest:certificate, verified_at:past};
+  await db.query("INSERT INTO google_play_legacy_space(scope,owner_type,owner_id,created_at) VALUES($1,'anonymous',$2,$3),($1,'user','android',$3)",[target,guest,past]);
+  const build = {package_name:pkg, version_code:244, certificate_digest:certificate, verified_at:past};
   await insertPlatformSession(db,build,"INSERT INTO session(id,owner_type,owner_id,platform,refresh_token,expires_at,created_at) VALUES(?,'anonymous',?,'android',?,?,?)",guest,guest,guest,future,past).run();
   const password = 'current-fixture-password';
   await db.query('UPDATE "user" SET password_hash=$1 WHERE id=\'identity\'',[await hashPassword(password)]);
@@ -205,7 +206,7 @@ it("follows this session's Play purchases across guest and email login without m
   let requestHash = '', purchaseState = 'ACTIVE';
   fixtureResponse = url => url.includes(':decodeIntegrityToken') ? Response.json({tokenPayloadExternal:{
     requestDetails:{requestPackageName:pkg,requestHash,timestampMillis:String(Date.now())},
-    appIntegrity:{appRecognitionVerdict:'PLAY_RECOGNIZED',packageName:pkg,certificateSha256Digest:[certificate],versionCode:'235'},
+    appIntegrity:{appRecognitionVerdict:'PLAY_RECOGNIZED',packageName:pkg,certificateSha256Digest:[certificate],versionCode:'244'},
     deviceIntegrity:{deviceRecognitionVerdict:['MEETS_DEVICE_INTEGRITY']},accountDetails:{appLicensingVerdict:'LICENSED'}}}) :
     url.includes('/subscriptionsv2/tokens/') ? Response.json({kind:'androidpublisher#subscriptionPurchaseV2',
       subscriptionState:'SUBSCRIPTION_STATE_'+purchaseState, acknowledgementState:'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED',
@@ -234,12 +235,13 @@ it("follows this session's Play purchases across guest and email login without m
   expect(loggedIn.status).toBe(200);
   expect(await loggedIn.json()).toMatchObject({data:{premium:true,inventory_revision:1}});
   expect((await call(email,undefined,'portfolio/performance')).status).toBe(200);
-  expect(await (await snapshot(email,[],1)).json()).toMatchObject({data:{premium:false,inventory_revision:2}});
+  expect(await (await snapshot(email,[],1)).json()).toMatchObject({data:{premium:false,inventory_revision:2,access_policy:'metered',verified_build:244}});
+  expect(await (await call(email,undefined,'scan/quota')).json()).toMatchObject({data:{access:'free',unlimited:false,limit:10}});
   expect((await call(email,undefined,'portfolio/performance')).status).toBe(403);
   expect((await snapshot(email,[receipt],1)).status).toBe(409);
   expect((await snapshot(email,[receipt],2,['different-token'])).status).toBe(403);
   expect(await (await call(email)).json()).toMatchObject({data:{premium:false}});
-  expect(await (await snapshot(guest,[],0)).json()).toMatchObject({data:{premium:false}});
+  expect(await (await snapshot(guest,[],0)).json()).toMatchObject({data:{premium:false,access_policy:'metered'}});
   expect(await (await snapshot(guest,[receipt],1)).json()).toMatchObject({data:{premium:true}});
   expect(await (await call(email)).json()).toMatchObject({data:{premium:false}});
   expect((await call(email,{refresh_token:signedIn.refresh_token},'auth/logout')).status).toBe(200);
@@ -633,12 +635,13 @@ it("attributes only the first verified live charge and lets a single installatio
   const subscription = {kind:"androidpublisher#subscriptionPurchaseV2", startTime:past, subscriptionState:"SUBSCRIPTION_STATE_ACTIVE",
     acknowledgementState:"ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED", externalAccountIdentifiers:{obfuscatedExternalAccountId:reference},
     lineItems:[{...plan,latestSuccessfulOrderId:firstId}]};
-  const period = (start: string, end: string, trial = false) => [{productId:"premium", subscriptionDetails:{basePlanId:"monthly",
+  const period = (start: string, end: string | undefined, trial = false) => [{productId:"premium", subscriptionDetails:{basePlanId:"monthly",
     servicePeriodStartTime:start,servicePeriodEndTime:end,offerPhaseDetails:trial?{freeTrialDetails:{}}:{baseDetails:{}}}}];
-  const paidOrder = (id: string, purchaseToken: string, start: string, end: string) => ({orderId:id, purchaseToken,
+  const paidOrder = (id: string, purchaseToken: string, start: string, end: string | undefined) => ({orderId:id, purchaseToken,
     lineItems:period(start,end),total:usd("4",990000000),orderHistory:{processedEvent:{eventTime:now.toISOString()}}});
   const purchases: Record<string,unknown> = {[revenueToken]:subscription};
-  const orders: Record<string,object> = {[firstId]:paidOrder(firstId,revenueToken,past,future), [renewalId]:paidOrder(renewalId,revenueToken,future,future)};
+  // An exact start is still valid evidence if the end is absent, but a later renewal alone is not.
+  const orders: Record<string,object> = {[firstId]:paidOrder(firstId,revenueToken,past,undefined), [renewalId]:paidOrder(renewalId,revenueToken,now.toISOString(),future)};
   fixtureResponse = url => {
     const key = url.split('/').at(-1)!;
     if (url.includes('/orders/') && key in orders) return Response.json(orders[key]);
@@ -676,7 +679,8 @@ it("attributes only the first verified live charge and lets a single installatio
     const trialToken = "singular-trial-fixture", trial = "GPA.trial", conversion = "GPA.trial..conversion";
     const trialEnd = new Date(now.getTime()-86400_000).toISOString();
     purchases[trialToken] = {...subscription,lineItems:[{...plan,latestSuccessfulOrderId:conversion}]};
-    orders[trial] = {...paidOrder(trial,trialToken,past,trialEnd),total:usd("0",0),lineItems:period(past,trialEnd,true)};
+    const trialStart = new Date(Date.parse(past) - 360).toISOString();
+    orders[trial] = {...paidOrder(trial,trialToken,trialStart,trialEnd),total:usd("0",0),lineItems:period(trialStart,trialEnd,true)};
     orders[conversion] = paidOrder(conversion,trialToken,trialEnd,future);
     await syncPurchase(env,scope,trialToken,owner.owner_id);
     await syncOrder(env,scope,"live",conversion);
@@ -872,6 +876,16 @@ it.each([
   const expiry = new Date(future);
   expect(await syncPurchase(bindings,target,token,owner.owner_id,expiry)).toMatchObject({premium:false});
   expect(await googlePlayAccess(bindings,owner,undefined,expiry)).toMatchObject({access_policy:'legacy_free',premium:false});
+  // After upgrading a guest, an expired purchase must not unlock Premium through its old free snapshot.
+  for (const version of [243, 244, 245]) {
+    const session = `upgraded-${environment}-${version}`;
+    await insertPlatformSession(db, {package_name:packageName, version_code:version, certificate_digest:'test', verified_at:now.toISOString()},
+      "INSERT INTO session(id,owner_type,owner_id,user_id,platform,refresh_token,expires_at,created_at) VALUES(?,'user','android','identity','android',?,?,?)",
+      session,session,future,past).run();
+    expect(await googlePlayAccess(bindings,{...owner,session_id:session},undefined,expiry)).toMatchObject({
+      access_policy:version === 243 ? 'legacy_free' : 'metered', premium:false, can_purchase:true,
+    });
+  }
 });
 
 it("restores both dev v2 defaults without Admin rows but requires exact package, product, plan and offer", async () => {
@@ -976,32 +990,46 @@ it("delivers a verified beta test charge before cron without opting live revenue
 });
 
 it.each([
-  {basePlanId:"cardai-yearly",configuredEvent:null,event:"yearly_Google_Prod_Test"},
-  {basePlanId:"cardai-quarterly",configuredEvent:"quarterly_card",event:expect.stringMatching(/^quarterl_[a-f0-9]{6}_Google_Prod_Test$/)},
-])("hands off a production-package test purchase for $basePlanId without the live SDK cutover", async ({basePlanId,configuredEvent,event}) => {
+  {basePlanId:"cardai-weekly",configuredEvent:null,event:"weekly_Google_Prod",startDelayMs:242},
+  {basePlanId:"cardai-yearly",configuredEvent:null,event:"yearly_Google_Prod"},
+  {basePlanId:"",configuredEvent:"paid_lifetime",event:"lifetime_Google_Prod"},
+  {basePlanId:"cardai-quarterly",configuredEvent:"quarterly_card",event:expect.stringMatching(/^quarterl_[a-f0-9]{6}_Google_Prod$/)},
+])("hands off a production-package test purchase for $basePlanId without the live SDK cutover", async ({basePlanId,configuredEvent,event,startDelayMs=0}) => {
   const bindings = {...env, APP_ENVIRONMENT:"production" as const, GOOGLE_PLAY_PACKAGE_NAME:"com.cardai.tcg"};
   const target = googlePlayScope(bindings)!;
   const buyer = await accountRef(bindings,target,owner.owner_id);
   const auth = await signAccessToken({owner_type:"user",owner_id:"android",session_id:"new-install"},env.JWT_SECRET);
   const headers = {Authorization:`Bearer ${auth}`,"Content-Type":"application/json"};
-  const installation = crypto.randomUUID(), purchaseToken = `formal-test-${basePlanId}`, orderId = `GPA.formal-test.${basePlanId}`;
-  const productId = "cardai.pro";
+  const purchaseOptionId = basePlanId ? "" : "lifetime";
+  const id = basePlanId || purchaseOptionId;
+  const installation = crypto.randomUUID(), purchaseToken = `formal-test-${id}`, orderId = `GPA.formal-test.${id}`;
+  const productId = basePlanId ? "cardai.pro" : "cardai.lifetime";
   if (configuredEvent) {
-    await db.query("INSERT INTO google_play_product(scope,product_id,base_plan_id,revenue_event) VALUES($1,$2,$3,$4)",
-      [target,productId,basePlanId,configuredEvent]);
+    await db.query("INSERT INTO google_play_product(scope,product_id,base_plan_id,offer_id,revenue_event) VALUES($1,$2,$3,$4,$5)",
+      [target,productId,basePlanId,purchaseOptionId,configuredEvent]);
   }
-  const chargedAt = "2026-12-18T06:40:33.000Z";
+  // Play's SubscriptionPurchaseV2.startTime can follow the first Orders service period start.
+  const periodStart = "2026-12-22T05:57:19.267Z";
+  const startTime = new Date(Date.parse(periodStart) + startDelayMs).toISOString();
+  const chargedAt = "2026-12-22T05:57:19.669Z";
   fixtureResponse = url => {
+    if (purchaseOptionId && url.includes("/subscriptionsv2/")) return new Response(null,{status:404});
+    if (purchaseOptionId && url.includes("/productsv2/")) return Response.json({
+      kind:"androidpublisher#productPurchaseV2",testPurchaseContext:{},purchaseStateContext:{purchaseState:"PURCHASED"},
+      acknowledgementState:"ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",obfuscatedExternalAccountId:buyer,orderId,purchaseCompletionTime:chargedAt,
+      productLineItem:[{productId,productOfferDetails:{purchaseOptionId,refundableQuantity:1,consumptionState:"CONSUMPTION_STATE_YET_TO_BE_CONSUMED"}}],
+    });
     if (url.endsWith(`/tokens/${purchaseToken}`)) return Response.json({
-      kind:"androidpublisher#subscriptionPurchaseV2",testPurchase:{},startTime:past,
+      kind:"androidpublisher#subscriptionPurchaseV2",testPurchase:{},startTime,
       subscriptionState:"SUBSCRIPTION_STATE_ACTIVE",acknowledgementState:"ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
       externalAccountIdentifiers:{obfuscatedExternalAccountId:buyer},
       lineItems:[{...plan,productId,offerDetails:{basePlanId},latestSuccessfulOrderId:orderId}],
     });
     if (url.endsWith(`/orders/${orderId}`)) return Response.json({
       orderId,purchaseToken,total:usd("4",990000000),orderHistory:{processedEvent:{eventTime:chargedAt}},
-      lineItems:[{productId,subscriptionDetails:{basePlanId,servicePeriodStartTime:past,
-        servicePeriodEndTime:future,offerPhaseDetails:{baseDetails:{}}}}],
+      lineItems:[purchaseOptionId ? {productId,oneTimePurchaseDetails:{purchaseOptionId}} :
+        {productId,subscriptionDetails:{basePlanId,servicePeriodStartTime:periodStart,
+          servicePeriodEndTime:"2026-12-22T06:02:19.267Z",offerPhaseDetails:{baseDetails:{}}}}],
     });
   };
   await syncPurchase(bindings,target,purchaseToken,owner.owner_id);
@@ -1016,7 +1044,13 @@ it.each([
   expect([response.status,await response.json()]).toMatchObject([200,{data:{receipt:{
     scope:`${target}:test`,order_id:orderId,event_name:event,currency:"USD",amount_micros:"4990000",
   }}}]);
-  expect((await db.query("SELECT scope FROM google_play_first_charge WHERE order_id=$1",[orderId])).rows).toEqual([{scope:`${target}:test`}]);
+  expect((await db.query("SELECT scope,event_name FROM google_play_first_charge WHERE order_id=$1",[orderId])).rows)
+    .toEqual([{scope:`${target}:test`,event_name:event}]);
+  // A receipt created before the rename must retry with the same transaction key and the new name.
+  await db.query("UPDATE google_play_first_charge SET event_name=event_name || '_Test' WHERE scope=$1 AND order_id=$2",[`${target}:test`,orderId]);
+  expect(await (await claim({installation_id:installation})).json()).toMatchObject({data:{receipt:{
+    scope:`${target}:test`,order_id:orderId,event_name:event,
+  }}});
   await claim({installation_id:installation,handed_off_order:orderId});
   expect(await (await claim({installation_id:installation})).json()).toMatchObject({data:{receipt:null}});
 });

@@ -183,7 +183,10 @@ playRoutes.post("/entitlements/google/attribution", async c => {
       WHERE ((scope=? AND charged_at>=?) OR (scope=? AND charged_at>=?))
         AND owner_id IN (SELECT billing_id FROM google_play_owner WHERE effective_id=? AND active) AND sdk_handoff_at IS NULL
         AND (install_hash IS NULL OR install_hash=?) ORDER BY charged_at,order_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-    RETURNING scope,order_id,product_id,event_name,currency,amount_micros::text`)
+    RETURNING scope,order_id,product_id,
+      -- Pending production license-test receipts may predate the event rename. Keep the stored receipt and deduplication key.
+      CASE WHEN scope='production:google_play:com.cardai.tcg:test' THEN regexp_replace(event_name,'_Google_Prod_Test$','_Google_Prod')
+        ELSE event_name END AS event_name,currency,amount_micros::text`)
     .bind(install, liveScope, since, testScope, testSince, billingOwner, install).first();
   let receipt = await claim();
   if (!receipt && testSince) {

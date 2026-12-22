@@ -2716,6 +2716,10 @@ void main() {
     expect(find.text('GOOGLE'), findsOneWidget);
     await tester.drag(find.byType(ListView).last, const Offset(0, -500));
     await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Your verified email and password'),
+      findsOneWidget,
+    );
     expect(find.text('Log Out'), findsOneWidget);
     expect(find.text('Delete Account'), findsOneWidget);
 

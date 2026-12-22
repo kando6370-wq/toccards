@@ -7,6 +7,7 @@ import 'package:kando_app/shared/ui/load_state.dart';
 
 import '../../shared/analytics/analytics_events.dart';
 import '../../shared/analytics/app_analytics.dart';
+import '../../shared/platform/app_commercial_policy.dart';
 import '../auth/auth_controller.dart';
 import '../auth/auth_models.dart';
 import '../auth/auth_repository.dart';
@@ -99,12 +100,14 @@ class _AccountContent extends ConsumerWidget {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        const Text(
-          'Your verified email and password are shared across Android and iOS. '
-          'Collections, scans, and subscription benefits remain separate.',
-          style: TextStyle(color: KandoColors.mutedText, fontSize: 13),
-        ),
+        if (!ref.watch(appCommercialPolicyProvider).isAndroid) ...[
+          const SizedBox(height: 12),
+          const Text(
+            'Your verified email and password are shared across Android and iOS. '
+            'Collections, scans, and subscription benefits remain separate.',
+            style: TextStyle(color: KandoColors.mutedText, fontSize: 13),
+          ),
+        ],
         const SizedBox(height: 32),
         _SectionLabel('Management'),
         const SizedBox(height: 8),

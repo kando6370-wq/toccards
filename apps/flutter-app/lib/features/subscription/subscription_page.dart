@@ -239,20 +239,14 @@ class _SubscriptionPageState extends ConsumerState<SubscriptionPage>
         : selectedCard.copy.autoBillingNote
         ? selectedCard.product.billingSummary
         : selectedCard.billingNote;
-    final playDisclosure = [
-      if (_play &&
-          display?.config?.isLocalFallback == true &&
-          billingNote.trim().isNotEmpty)
-        billingNote,
-      if (_play && playPolicy?.legacyFree == true)
-        'Your existing free features stay available without a subscription.',
-      if (_play &&
-          selectedCard != null &&
-          display?.config?.isLocalFallback != true &&
-          !selectedCard.copy.autoBillingNote &&
-          billingNote.trim().isNotEmpty)
-        selectedCard.product.billingSummary,
-    ].join('\n');
+    final playDisclosure =
+        _play &&
+            selectedCard != null &&
+            display?.config?.isLocalFallback != true &&
+            !selectedCard.copy.autoBillingNote &&
+            billingNote.trim().isNotEmpty
+        ? selectedCard.product.billingSummary
+        : '';
     final showTrialSwitch = display?.showTrialSwitch ?? false;
     final purchaseButtonTextStyle = useUpdatedSkuUi
         ? const TextStyle(

@@ -99,9 +99,9 @@ export async function syncOrder(env: Env, scope: string, store: string, id: stri
       LEFT JOIN google_play_product product ON product.scope=p.scope AND product.product_id=o.product_id
         AND product.base_plan_id=o.base_plan_id AND product.offer_id=o.period_offer_id
       LEFT JOIN (VALUES
-        ('production:google_play:com.cardai.tcg','cardai.pro','cardai-weekly','','weekly_Google','weekly_Google_Prod_Test'),
-        ('production:google_play:com.cardai.tcg','cardai.pro','cardai-yearly','','yearly_Google','yearly_Google_Prod_Test'),
-        ('production:google_play:com.cardai.tcg','cardai.lifetime','','lifetime','lifetime_Google','lifetime_Google_Prod_Test'),
+        ('production:google_play:com.cardai.tcg','cardai.pro','cardai-weekly','','weekly_Google','weekly_Google_Prod'),
+        ('production:google_play:com.cardai.tcg','cardai.pro','cardai-yearly','','yearly_Google','yearly_Google_Prod'),
+        ('production:google_play:com.cardai.tcg','cardai.lifetime','','lifetime','lifetime_Google','lifetime_Google_Prod'),
         ('development:google_play:com.kando.kandoApp.beta','cardai.dev','cardai-dev-weekly-auto-v2','','weekly_Google_Dev','weekly_Google_Test'),
         ('development:google_play:com.kando.kandoApp.beta','cardai.dev','cardai-dev-yearly-auto-v2','','yearly_Google_Dev','yearly_Google_Test'),
         ('development:google_play:com.kando.kandoApp.beta','cardaidev1.lifetime','','lifetime','lifetime_Google_Dev','lifetime_Google_Test')
@@ -111,17 +111,20 @@ export async function syncOrder(env: Env, scope: string, store: string, id: stri
         WHEN o.store_kind='live' THEN COALESCE(product.revenue_event,defaults.live_event)
         WHEN o.scope='production:google_play:com.cardai.tcg' THEN COALESCE(defaults.test_event,
           LEFT(product.revenue_event,8) || '_' ||
-          LEFT(md5(concat_ws('/',o.product_id,o.base_plan_id,o.period_offer_id)),6) || '_Google_Prod_Test')
+          LEFT(md5(concat_ws('/',o.product_id,o.base_plan_id,o.period_offer_id)),6) || '_Google_Prod')
         ELSE COALESCE(product.revenue_event,defaults.test_event)
       END AS event_name) revenue
       WHERE o.scope=? AND o.store_kind=? AND o.token_hash=? AND p.previous_hash IS NULL AND NOT p.superseded
         AND revenue.event_name IS NOT NULL
         AND p.owner_id IS NOT NULL AND e.kind='charge' AND e.amount_micros>0 AND e.event_at>=? AND o.currency IS NOT NULL
-        AND NOT o.free_trial AND ((p.base_plan_id='' AND o.base_plan_id='' AND o.order_id=p.latest_order_id) OR o.period_start=p.started_at OR EXISTS (
+        -- Play access can start after the order period begins. Without an end, require the original exact match.
+        AND NOT o.free_trial AND ((p.base_plan_id='' AND o.base_plan_id='' AND o.order_id=p.latest_order_id)
+          OR (o.period_start<=p.started_at AND p.started_at<o.period_end)
+          OR (o.period_end IS NULL AND o.period_start=p.started_at) OR EXISTS (
           SELECT 1 FROM google_play_order trial JOIN google_play_order_event t USING(scope,store_kind,order_id)
           WHERE trial.scope=o.scope AND trial.store_kind=o.store_kind AND trial.token_hash=o.token_hash
             AND trial.free_trial AND t.kind='charge' AND t.amount_micros=0
-            AND trial.period_start=p.started_at AND trial.period_end=o.period_start))
+            AND trial.period_start<=p.started_at AND p.started_at<trial.period_end AND trial.period_end=o.period_start))
         AND EXISTS (SELECT 1 FROM google_play_order WHERE ${where} AND sync_revision=?)
       ORDER BY e.event_at,o.order_id LIMIT 1 ON CONFLICT DO NOTHING`)
       .bind(store === "test" ? `${scope}:test` : scope, scope, store, order.token_hash, sdkFrom, ...params, revision)] : []),

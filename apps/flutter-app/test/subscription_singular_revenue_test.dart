@@ -52,7 +52,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('a Play license-test charge keeps its own revenue event', (
+  testWidgets('production Play keeps :test only in the transaction ID', (
     tester,
   ) async {
     const channel = MethodChannel('singular-api');
@@ -69,7 +69,8 @@ void main() {
     );
     addTearDown(gateway.dispose);
     await gateway.updateTrackingStatus(AppTrackingStatus.denied);
-    const transactionId = 'production:google_play:com.cardai.tcg/GPA.first';
+    const transactionId =
+        'production:google_play:com.cardai.tcg:test/GPA.first';
     await SingularSubscriptionRevenueSink(
       gateway,
       AppEnvironment.production,
@@ -77,10 +78,10 @@ void main() {
       const SubscriptionRevenueRecord(
         transactionId: transactionId,
         productId: 'cardai.pro',
-        planType: 'yearly',
+        planType: 'google_play',
         value: 29.99,
         currency: 'USD',
-        singularEventName: 'yearly_Google_Prod_Test',
+        singularEventName: 'yearly_Google_Prod',
       ),
     );
     expect(
@@ -88,7 +89,7 @@ void main() {
           .singleWhere((call) => call.method == 'customRevenueWithAttributes')
           .arguments,
       {
-        'eventName': 'yearly_Google_Prod_Test',
+        'eventName': 'yearly_Google_Prod',
         'currency': 'USD',
         'amount': 29.99,
         'attributes': {

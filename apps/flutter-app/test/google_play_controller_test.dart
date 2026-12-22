@@ -671,22 +671,21 @@ void main() {
           }
         }
         expect(find.text('Price unavailable'), findsNothing);
-        expect(find.textContaining('every 1 year'), findsOneWidget);
+        expect(find.text('per year'), findsOneWidget);
+        expect(find.textContaining('until canceled'), findsNothing);
+        await tester.tap(find.text('Weekly'));
+        await tester.pumpAndSettle();
+        expect(find.text('per week'), findsOneWidget);
+        expect(find.textContaining('until canceled'), findsNothing);
         await tester.tap(lifetime);
         await tester.pumpAndSettle();
-        expect(find.text('Lifetime'), findsOneWidget);
-        final terms = find.text('USD 79.99, one-time purchase.');
-        expect(terms, findsOneWidget);
+        expect(find.text('USD 79.99'), findsOneWidget);
+        expect(find.textContaining('one-time purchase'), findsNothing);
         expect(
           tester.getRect(lifetime).bottom,
           lessThanOrEqualTo(tester.getRect(footer).top),
         );
         final checkout = find.byKey(const Key('subscription-purchase-button'));
-        expect(
-          tester.getTopLeft(terms).dy,
-          greaterThan(tester.getBottomLeft(checkout).dy),
-          reason: 'Fallback purchase terms belong below the checkout button.',
-        );
         expect(find.text('New subscriptions unavailable'), findsOneWidget);
         expect(tester.widget<FilledButton>(checkout).onPressed, isNull);
         expect(billing.launched, isNull);
@@ -699,7 +698,10 @@ void main() {
           AppLifecycleState.resumed,
         );
         await tester.pumpAndSettle();
-        expect(find.text('BUY NOW'), findsOneWidget);
+        expect(find.text('SUBSCRIBE'), findsOneWidget);
+        expect(find.textContaining('one-time purchase'), findsNothing);
+        expect(find.text('Terms of Use').hitTestable(), findsOneWidget);
+        expect(find.text('Privacy Policy').hitTestable(), findsOneWidget);
         expect(tester.widget<FilledButton>(checkout).onPressed, isNotNull);
         await tester.tap(checkout);
         for (var i = 0; i < 10 && billing.launched == null; i++) {
@@ -722,6 +724,14 @@ void main() {
       expect(container.read(playPolicyProvider).current?.package, isNotNull);
       expect(find.byKey(const Key('account-content-list')), findsOneWidget);
       expect(find.text('Manage subscription in Google Play'), findsNothing);
+      expect(
+        find.textContaining('Your verified email and password'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('subscription benefits remain separate'),
+        findsNothing,
+      );
       expect(find.text('Log Out'), findsOneWidget);
       expect(find.text('Delete Account'), findsOneWidget);
     },
@@ -779,7 +789,7 @@ void main() {
   );
 
   testWidgets(
-    'dev fallback discloses the real monthly period before checkout and rechecks a changed quote',
+    'Play fallback keeps the true period on the cards and rechecks a changed quote',
     (tester) async {
       server.pagePublished = false;
       billing.productId = 'cardai.dev';
@@ -795,13 +805,8 @@ void main() {
         find.byKey(const Key('subscription-billing-summary')),
         findsNothing,
       );
-      final terms = find.textContaining('every 1 month until canceled');
-      final button = find.byKey(const Key('subscription-purchase-button'));
-      expect(terms, findsOneWidget);
-      expect(
-        tester.getTopLeft(terms).dy,
-        greaterThan(tester.getBottomLeft(button).dy),
-      );
+      expect(find.text('per month'), findsNWidgets(2));
+      expect(find.textContaining('until canceled'), findsNothing);
       final play = container.read(playPolicyProvider.notifier);
       await tester.runAsync(() async {
         final selected = (await play.choices(
@@ -867,6 +872,47 @@ void main() {
     final location = sheet
         ? '/subscription?presentation=sheet'
         : '/subscription';
+    testWidgets(
+      'published Lifetime copy and Play terms survive fallback changes: sheet=$sheet',
+      (tester) async {
+        billing.lifetimeMicros = 79990000;
+        server.editorConfig = {
+          'title': 'Premium',
+          'plans': [
+            {..._devLifetime, 'label': 'Lifetime', 'is_default': true},
+          ],
+          'display': {
+            ...displayDto(),
+            'page_type': sheet ? 'modal' : 'page',
+            'skus': [
+              {
+                ...displayCopyDto(),
+                'product_id': 'cardaidev1.lifetime//lifetime',
+                'product_type': 'non_consumable',
+                'price_mode': 'actual',
+                'is_default': true,
+                'cta': 'UNLOCK',
+                'billing_note_mode': 'custom',
+                'billing_note': 'Pay once',
+              },
+            ],
+          },
+        };
+        await openRoute(tester, location);
+        final button = find.byKey(const Key('subscription-purchase-button'));
+        expect(find.text('UNLOCK'), findsOneWidget);
+        expect(
+          tester.getBottomLeft(find.text('Pay once')).dy,
+          lessThan(tester.getTopLeft(button).dy),
+        );
+        expect(
+          tester.getTopLeft(find.text('USD 79.99, one-time purchase.')).dy,
+          greaterThan(tester.getBottomLeft(button).dy),
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
     testWidgets(
       'Android can switch trial on and off before and after Play quotes arrive: sheet=$sheet',
       (tester) async {
@@ -1961,7 +2007,7 @@ void main() {
         expect(find.text('Monthly'), findsOneWidget);
         expect(
           find.textContaining('Your existing free features stay available'),
-          findsOneWidget,
+          findsNothing,
         );
         final checkout = find.byKey(const Key('subscription-purchase-button'));
         await tester.ensureVisible(checkout);
@@ -1991,6 +2037,69 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   }
+
+  testWidgets(
+    'pulling Home refreshes expired Android membership as well as portfolio data',
+    (tester) async {
+      server.verifiedBuild = 244;
+      owned = [purchase(PurchaseStatus.restored)];
+      await openRoute(tester, '/home');
+      final crown = find.byKey(const Key('home-premium-top-entry'));
+      expect(container.read(subscriptionControllerProvider).isPro, isTrue);
+      expect(crown, findsNothing);
+
+      owned = [];
+      await tester.drag(
+        find.byKey(const Key('home-normal-content')),
+        const Offset(0, 450),
+      );
+      await tester.pumpAndSettle();
+      expect(crown, findsOneWidget);
+      expect(container.read(subscriptionControllerProvider).isPro, isFalse);
+      await tester.tap(find.byKey(const Key('home-performance-tab')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home-performance-locked')), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'empty Restore on build 244 stays unsubscribed after reload, logout and email login',
+    (tester) async {
+      server.verifiedBuild = 244;
+      owned = [purchase(PurchaseStatus.restored)];
+      final router = await openRoute(tester);
+      final banner = find.byKey(const Key('profile-upgrade-banner'));
+      expect(container.read(subscriptionControllerProvider).isPro, isTrue);
+      expect(banner, findsNothing);
+      owned = [];
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(find.text('No subscription found'), findsOneWidget);
+      expect(banner, findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      router.go('/home');
+      await tester.pumpAndSettle();
+      final auth = container.read(authControllerProvider.notifier) as _Auth;
+      for (final action in <void Function()>[
+        () => container.invalidate(playPolicyProvider),
+        () => auth.use('guest', OwnerType.anonymous),
+        () => auth.use('first'),
+      ]) {
+        action();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('home-premium-top-entry')), findsOneWidget);
+        expect(container.read(subscriptionControllerProvider).isPro, isFalse);
+        expect(
+          container
+              .read(subscriptionAccessPolicyProvider)
+              .hasFreePremiumFeatures,
+          isFalse,
+        );
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'Android Profile keeps Restore as the only subscription row for Premium users',
