@@ -4,7 +4,7 @@ Kando 是 Card AI 的 monorepo，包含 Flutter 客户端、共享 Hono API（Cl
 
 当前产品定位基线、用户流程、交易市场数据口径及官网内容边界见 [Card AI 产品定位与内容边界](docs/releases/v1.1.2/00-product/card-ai-product-positioning.md)。
 
-当前增量文档入口为 [v1.1.5](docs/releases/v1.1.5/README.md)；[v1.1.4](docs/releases/v1.1.4/README.md) 已于 2026-11-26 原位归档，[v1.1.3](docs/releases/v1.1.3/README.md) 已于 2026-11-05 原位归档，[v1.1.2](docs/releases/v1.1.2/README.md) 已于 2026-10-26 原位归档，[v1.1.1](docs/releases/v1.1.1/README.md) 已于 2026-10-09 原位归档，v1.1.0 开发归档与 v1.0.0 冻结基线保持不变。文档版本切换只更新记录入口，原有待验项继续保留。
+当前增量文档入口为 [v1.1.6](docs/releases/v1.1.6/README.md)；[v1.1.5](docs/releases/v1.1.5/README.md) 已于 2026-12-23 原位归档，[v1.1.4](docs/releases/v1.1.4/README.md) 已于 2026-11-26 原位归档，[v1.1.3](docs/releases/v1.1.3/README.md) 已于 2026-11-05 原位归档，[v1.1.2](docs/releases/v1.1.2/README.md) 已于 2026-10-26 原位归档，[v1.1.1](docs/releases/v1.1.1/README.md) 已于 2026-10-09 原位归档，v1.1.0 开发归档与 v1.0.0 冻结基线保持不变。文档版本切换只更新记录入口，原有待验项继续保留。
 
 ## 当前代码快照（2026-12-22）
 
@@ -153,7 +153,8 @@ dart run melos run test
 - [v1.1.2 开发归档](docs/releases/v1.1.2/README.md)
 - [v1.1.3 开发归档](docs/releases/v1.1.3/README.md)
 - [v1.1.4 开发归档](docs/releases/v1.1.4/README.md)
-- [v1.1.5 当前开发文档入口](docs/releases/v1.1.5/README.md)
+- [v1.1.5 开发归档](docs/releases/v1.1.5/README.md)
+- [v1.1.6 当前开发文档入口](docs/releases/v1.1.6/README.md)
 - [App 1.0.6 订阅配置需求、商品映射与实施草案](docs/releases/v1.1.2/00-product/admin-subscription-config-prd.md)
 - [订阅展示配置与商品准入：第一阶段服务端](docs/releases/v1.1.2/03-data-api/subscription-display-config.md)
 - [v1.1.0 系统架构](docs/releases/v1.1.0/02-architecture/architecture.md)
