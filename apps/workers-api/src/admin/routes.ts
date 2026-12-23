@@ -1,4 +1,4 @@
-import { playAdmin } from "./google-play";
+import { googlePlayReportScope, playAdmin } from "./google-play";
 import { PLAY_BILLING_ORDER_SQL, PLAY_ORDER_SKU_SQL } from "./google-play-order-report";
 import { googlePlayScope } from "../google-play/access";
 import { allowedAppleProductIds } from "../entitlements/apple-product-policy";
@@ -879,7 +879,7 @@ const BILLING_REPORT_SORT = "order_time DESC NULLS LAST, platform, environment, 
 async function billingOrders(c: Context<AdminBindings>, mode: "options" | "export" | "list") {
   const platform = c.req.query("platform");
   if (platform && platform !== "iOS" && platform !== "Android") return c.json(VALIDATION_ERROR_RESPONSE, 422);
-  const playScope = googlePlayScope(c.env);
+  const playScope = googlePlayReportScope(c.env);
   if (!playScope && platform === "Android") {
     return c.json({ success: false, error: { code: "GOOGLE_PLAY_NOT_CONFIGURED", message: "Google Play is not configured." } }, 503);
   }
@@ -915,7 +915,8 @@ async function billingOrders(c: Context<AdminBindings>, mode: "options" | "expor
       JSONB_AGG(DISTINCT sku ORDER BY sku) FILTER (WHERE NULLIF(TRIM(sku), '') IS NOT NULL) AS skus ${source}`, bindings)
       .first<{ countries: string[] | null; skus: string[] | null }>();
     const countries = [...new Set((options?.countries ?? []).map((code) => countryCodeAliases(code)[0]))].sort();
-    return c.json({ success: true, data: { countries, skus: options?.skus ?? [], google_play_configured: !!playScope } });
+    // The existing options flag controls the manual Play reconciliation action.
+    return c.json({ success: true, data: { countries, skus: options?.skus ?? [], google_play_configured: !!googlePlayScope(c.env) } });
   }
 
   const filters = c.req.query();

@@ -31,10 +31,7 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
                   ? DisplayProductType.nonConsumable
                   : DisplayProductType.subscription,
               isDefault: plan['is_default'] as bool,
-              copy: SubscriptionCopy(
-                name: plan['label'] as String,
-                cta: plan['base_plan_id'] == '' ? 'BUY NOW' : '',
-              ),
+              copy: SubscriptionCopy(name: plan['label'] as String),
               offlinePrice: 'Price unavailable',
               offlineFullPrice: '',
             ),
@@ -46,9 +43,8 @@ final playSubscriptionDisplayFactoryProvider = Provider((ref) {
           'No plans are available from Google Play. Check your account and retry.',
       retryDelays: const [],
       loadConfig: (_) async {
-        if (ref.read(playPolicyProvider).current?.offlineEntitlement != null) {
-          await ref.read(playPolicyProvider.notifier).refresh();
-        }
+        await ref.read(playPolicyProvider.notifier).prepareDisplayPolicy();
+        if (!ref.mounted) return null;
         final provider = playDisplayConfigProvider(type);
         final config = await ref.refresh(provider.future);
         if (ref.read(playPolicyProvider).current?.offlineEntitlement != null) {

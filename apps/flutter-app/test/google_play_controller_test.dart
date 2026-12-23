@@ -14,7 +14,10 @@ import 'package:in_app_purchase_android/in_app_purchase_android.dart';
 import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_interface.dart';
 import 'package:kando_app/app/router.dart';
 import 'package:kando_app/app/theme.dart';
+import 'package:kando_app/features/card_detail/card_detail_controller.dart';
+import 'package:kando_app/features/collection/collection_controller.dart';
 import 'package:kando_app/features/home/home_controller.dart';
+import 'package:kando_app/features/search/search_controller.dart';
 import 'package:kando_app/features/profile/profile_page.dart';
 import 'package:kando_app/features/scan/scan_permissions.dart';
 import 'package:kando_app/features/subscription/subscription_page.dart';
@@ -29,11 +32,13 @@ import 'package:kando_app/features/subscription/subscription_display_config.dart
 import 'package:kando_app/features/subscription/subscription_navigation.dart';
 import 'package:kando_app/features/subscription/subscription_controller.dart';
 import 'package:kando_app/features/subscription/subscription_entitlement_cache.dart';
+import 'package:kando_app/features/subscription/subscription_entitlement_lifecycle.dart';
 import 'package:kando_app/features/subscription/subscription_revenue_reporter.dart';
 import 'package:kando_app/shared/platform/app_commercial_policy.dart';
 import 'package:kando_app/shared/api/api_environment.dart';
 import 'package:kando_app/shared/portfolio/portfolio_api_client.dart';
 import 'package:kando_app/shared/portfolio/portfolio_providers.dart';
+import 'package:kando_app/shared/ui/toast.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -41,7 +46,10 @@ import 'subscription_display_fixtures.dart' show displayCopyDto, displayDto;
 import 'support/home_fixture_asset_bundle.dart';
 import 'support/in_memory_auth_storage.dart';
 import 'support/load_inter_fonts.dart';
+import 'support/mock_card_detail_repository.dart';
+import 'support/mock_collection_repository.dart';
 import 'support/mock_home_repository.dart';
+import 'support/mock_search_repository.dart';
 
 AuthSession _session(String id, [OwnerType ownerType = OwnerType.user]) =>
     AuthSession(
@@ -222,7 +230,7 @@ class _Server implements HttpClientAdapter {
             : 'free_launch',
         'sales_available': sales,
         'verified_build': verifiedBuild,
-        'account_ref': 'owner-ref',
+        'account_ref': sales ? 'owner-ref' : null,
         'premium': entitled,
         'product_id': entitled ? 'premium' : null,
         'expires_at': expires,
@@ -361,7 +369,16 @@ void main() {
       retry: (_, _) => null,
       overrides: [
         authControllerProvider.overrideWith(_Auth.new),
+        cardDetailRepositoryProvider.overrideWithValue(
+          const MockCardDetailRepository(),
+        ),
+        collectionRepositoryProvider.overrideWithValue(
+          const MockCollectionRepository(),
+        ),
         homeRepositoryProvider.overrideWithValue(const MockHomeRepository()),
+        searchRepositoryProvider.overrideWithValue(
+          const MockSearchRepository(),
+        ),
         portfolioApiClientProvider.overrideWithValue(PortfolioApiClient(dio)),
         profileVersionProvider.overrideWith((_) async => '1.0.8'),
         scanQuotaControllerProvider.overrideWith(_ExhaustedQuota.new),
@@ -435,8 +452,12 @@ void main() {
         child: MaterialApp.router(
           theme: buildKandoTheme(),
           routerConfig: router,
-          builder: (_, child) =>
-              DefaultAssetBundle(bundle: homeFixtureAssetBundle, child: child!),
+          builder: (_, child) => SubscriptionEntitlementLifecycleObserver(
+            child: DefaultAssetBundle(
+              bundle: homeFixtureAssetBundle,
+              child: child!,
+            ),
+          ),
         ),
       ),
     );
@@ -577,7 +598,33 @@ void main() {
     );
 
     testWidgets(
-      'Play fallback buys Lifetime once without a renewal token: sheet=$sheet',
+      'Play fallback can scroll to Lifetime with large text without moving checkout: sheet=$sheet',
+      (tester) async {
+        server.pagePublished = server.modalPublished = false;
+        billing.lifetimeMicros = 79990000;
+        final router = await openRoute(tester);
+        tester.view.physicalSize = const Size(320, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        router.go(sheet ? '/subscription?presentation=sheet' : '/subscription');
+        await tester.pumpAndSettle();
+        final checkout = find.byKey(const Key('subscription-purchase-button'));
+        final before = tester.getRect(checkout);
+        final scroll = find.descendant(
+          of: find.byType(SubscriptionPage),
+          matching: find.byType(CustomScrollView),
+        );
+        await tester.drag(scroll, const Offset(0, -500));
+        await tester.pumpAndSettle();
+        expect(find.text('Lifetime').hitTestable(), findsOneWidget);
+        expect(tester.getRect(checkout), before);
+        expect(find.text('Privacy Policy').hitTestable(), findsOneWidget);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
+      'Play fallback shows all plans above checkout before scrolling and buys Lifetime once: sheet=$sheet',
       (tester) async {
         server.pagePublished = server.modalPublished = false;
         server.admitted.add(_devLifetime);
@@ -592,28 +639,70 @@ void main() {
           'cardai-dev-yearly-auto-v2': 'P1Y',
         });
         billing.lifetimeMicros = 79990000;
-        await openRoute(
-          tester,
-          sheet ? '/subscription?presentation=sheet' : '/subscription',
-        );
-        expect(find.text('Weekly'), findsOneWidget);
-        expect(find.text('Yearly'), findsOneWidget);
-        expect(find.text('Lifetime'), findsOneWidget);
-        expect(find.text('Price unavailable'), findsNothing);
-        expect(find.textContaining('every 1 year'), findsOneWidget);
+        server.verifiedBuild = 235;
+        server.metered = server.sales = false;
+        final router = await openRoute(tester);
+        router.go(sheet ? '/subscription?presentation=sheet' : '/subscription');
+        final footer = find.byKey(const Key('subscription-purchase-footer'));
         final lifetime = find.byKey(
           const Key(
             'subscription-config-product-cardaidev1.lifetime//lifetime',
           ),
+          skipOffstage: false,
         );
-        await tester.ensureVisible(lifetime);
+        for (final (size, top, bottom) in [
+          (const Size(360, 780), 24.0, 48.0),
+          (const Size(430, 932), 40.0, 24.0),
+          (const Size(360, 804), 40.0, 24.0),
+        ]) {
+          tester.view.physicalSize = size;
+          final insets = FakeViewPadding(top: top, bottom: bottom);
+          tester.view.padding = tester.view.viewPadding = insets;
+          await tester.pumpAndSettle();
+          // SliverList also builds cards below the viewport. A loaded price
+          // does not mean the user can see the last option above the footer.
+          expect(
+            tester.getRect(lifetime).bottom,
+            lessThanOrEqualTo(tester.getRect(footer).top),
+            reason: 'Lifetime must fit on the initial $size viewport',
+          );
+          for (final label in ['Weekly', 'Yearly', 'Lifetime']) {
+            expect(find.text(label).hitTestable(), findsOneWidget);
+          }
+        }
+        expect(find.text('Price unavailable'), findsNothing);
+        expect(find.text('per year'), findsOneWidget);
+        expect(find.textContaining('until canceled'), findsNothing);
+        await tester.tap(find.text('Weekly'));
+        await tester.pumpAndSettle();
+        expect(find.text('per week'), findsOneWidget);
+        expect(find.textContaining('until canceled'), findsNothing);
         await tester.tap(lifetime);
         await tester.pumpAndSettle();
-        expect(find.text('Lifetime'), findsOneWidget);
-        expect(find.text('USD 79.99, one-time purchase.'), findsOneWidget);
-        expect(find.text('BUY NOW'), findsOneWidget);
+        expect(find.text('USD 79.99'), findsOneWidget);
+        expect(find.textContaining('one-time purchase'), findsNothing);
+        expect(
+          tester.getRect(lifetime).bottom,
+          lessThanOrEqualTo(tester.getRect(footer).top),
+        );
         final checkout = find.byKey(const Key('subscription-purchase-button'));
-        await tester.ensureVisible(checkout);
+        expect(find.text('New subscriptions unavailable'), findsOneWidget);
+        expect(tester.widget<FilledButton>(checkout).onPressed, isNull);
+        expect(billing.launched, isNull);
+
+        // A verified installation and a real price do not authorize a sale.
+        // Resume must pick up the server rollout without losing the selection.
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        server.metered = server.sales = true;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('SUBSCRIBE'), findsOneWidget);
+        expect(find.textContaining('one-time purchase'), findsNothing);
+        expect(find.text('Terms of Use').hitTestable(), findsOneWidget);
+        expect(find.text('Privacy Policy').hitTestable(), findsOneWidget);
+        expect(tester.widget<FilledButton>(checkout).onPressed, isNotNull);
         await tester.tap(checkout);
         for (var i = 0; i < 10 && billing.launched == null; i++) {
           await tester.pump(const Duration(milliseconds: 20));
@@ -626,6 +715,28 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   }
+
+  testWidgets(
+    'signed-in Android account leaves purchase management to the subscription page',
+    (tester) async {
+      await tester.runAsync(controller);
+      await openRoute(tester, '/account');
+      expect(container.read(playPolicyProvider).current?.package, isNotNull);
+      expect(find.byKey(const Key('account-content-list')), findsOneWidget);
+      expect(find.text('Manage subscription in Google Play'), findsNothing);
+      expect(
+        find.textContaining('Your verified email and password'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('subscription benefits remain separate'),
+        findsNothing,
+      );
+      expect(find.text('Log Out'), findsOneWidget);
+      expect(find.text('Delete Account'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   test(
     'Lifetime checkout rejects a missing or changed buy option and price',
@@ -678,7 +789,7 @@ void main() {
   );
 
   testWidgets(
-    'dev fallback discloses the real monthly period before checkout and rechecks a changed quote',
+    'Play fallback keeps the true period on the cards and rechecks a changed quote',
     (tester) async {
       server.pagePublished = false;
       billing.productId = 'cardai.dev';
@@ -690,7 +801,12 @@ void main() {
       await openRoute(tester, '/subscription');
       expect(find.text('Monthly'), findsNWidgets(2));
       expect(find.text('Weekly'), findsNothing);
-      expect(find.textContaining('every 1 month'), findsWidgets);
+      expect(
+        find.byKey(const Key('subscription-billing-summary')),
+        findsNothing,
+      );
+      expect(find.text('per month'), findsNWidgets(2));
+      expect(find.textContaining('until canceled'), findsNothing);
       final play = container.read(playPolicyProvider.notifier);
       await tester.runAsync(() async {
         final selected = (await play.choices(
@@ -756,6 +872,47 @@ void main() {
     final location = sheet
         ? '/subscription?presentation=sheet'
         : '/subscription';
+    testWidgets(
+      'published Lifetime copy and Play terms survive fallback changes: sheet=$sheet',
+      (tester) async {
+        billing.lifetimeMicros = 79990000;
+        server.editorConfig = {
+          'title': 'Premium',
+          'plans': [
+            {..._devLifetime, 'label': 'Lifetime', 'is_default': true},
+          ],
+          'display': {
+            ...displayDto(),
+            'page_type': sheet ? 'modal' : 'page',
+            'skus': [
+              {
+                ...displayCopyDto(),
+                'product_id': 'cardaidev1.lifetime//lifetime',
+                'product_type': 'non_consumable',
+                'price_mode': 'actual',
+                'is_default': true,
+                'cta': 'UNLOCK',
+                'billing_note_mode': 'custom',
+                'billing_note': 'Pay once',
+              },
+            ],
+          },
+        };
+        await openRoute(tester, location);
+        final button = find.byKey(const Key('subscription-purchase-button'));
+        expect(find.text('UNLOCK'), findsOneWidget);
+        expect(
+          tester.getBottomLeft(find.text('Pay once')).dy,
+          lessThan(tester.getTopLeft(button).dy),
+        );
+        expect(
+          tester.getTopLeft(find.text('USD 79.99, one-time purchase.')).dy,
+          greaterThan(tester.getBottomLeft(button).dy),
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
     testWidgets(
       'Android can switch trial on and off before and after Play quotes arrive: sheet=$sheet',
       (tester) async {
@@ -981,7 +1138,7 @@ void main() {
       'Android paywall explains blocked checkout after SKU selection: sheet=$sheet',
       (tester) async {
         server.sales = false;
-        await openRoute(tester, location);
+        final router = await openRoute(tester, location);
         await tester.tap(find.text('Monthly'));
         await tester.pumpAndSettle();
         final button = find.byKey(const Key('subscription-purchase-button'));
@@ -989,7 +1146,7 @@ void main() {
         expect(tester.widget<FilledButton>(button).onPressed, isNull);
         expect(find.text('Google Play verification required'), findsOneWidget);
 
-        server.verifiedBuild = 229;
+        server.verifiedBuild = 235;
         final verified = container.read(playPolicyProvider.notifier).refresh();
         await tester.pumpAndSettle();
         await verified;
@@ -997,10 +1154,12 @@ void main() {
         expect(tester.widget<FilledButton>(button).onPressed, isNull);
         expect(billing.launched, isNull);
 
-        server.sales = true;
-        final enabled = container.read(playPolicyProvider.notifier).refresh();
+        // Reopening without an app resume must not pin a stale rollout denial.
+        router.go('/profile');
         await tester.pumpAndSettle();
-        await enabled;
+        server.sales = true;
+        router.go(location);
+        await tester.pumpAndSettle();
         expect(find.text('SUBSCRIBE'), findsOneWidget);
         expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
       },
@@ -1777,6 +1936,53 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Android legacy-free users can search and collect a card from an empty folder without subscribing',
+    (tester) async {
+      server.legacyFree = true;
+      server.verifiedBuild = 243;
+      await tester.runAsync(controller);
+      final router = await openRoute(tester, '/collection');
+      final collection = container.read(collectionControllerProvider.notifier);
+      expect(await collection.selectFolder('empty'), isTrue);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Start your portfolio'), findsOneWidget);
+      expect(
+        find.byKey(const Key('collection-premium-top-entry')),
+        findsNothing,
+      );
+      await tester.tap(find.text('SEARCH A CARD'));
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/search');
+
+      await tester.tap(find.text('Squirtle').first);
+      await tester.pumpAndSettle();
+      final add = find.byKey(
+        const Key('card-detail-add-to-portfolio-squirtle'),
+      );
+      await tester.ensureVisible(add);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('card-detail-item-submit')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('card-detail-add-item-sheet')), findsNothing);
+      expect(
+        container
+            .read(cardDetailControllerProvider('squirtle'))
+            .detail
+            .isCollected,
+        isTrue,
+      );
+      expect(container.read(playPolicyProvider).current?.premium, isFalse);
+      expect(find.byType(KandoCenteredSuccessToast), findsOneWidget);
+      await tester.pump(kandoCenteredSuccessToastDuration);
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   for (final ownerType in OwnerType.values) {
     testWidgets(
       'legacy $ownerType can subscribe voluntarily from Profile and restore without losing free features',
@@ -1801,7 +2007,7 @@ void main() {
         expect(find.text('Monthly'), findsOneWidget);
         expect(
           find.textContaining('Your existing free features stay available'),
-          findsOneWidget,
+          findsNothing,
         );
         final checkout = find.byKey(const Key('subscription-purchase-button'));
         await tester.ensureVisible(checkout);
@@ -1831,6 +2037,69 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   }
+
+  testWidgets(
+    'pulling Home refreshes expired Android membership as well as portfolio data',
+    (tester) async {
+      server.verifiedBuild = 244;
+      owned = [purchase(PurchaseStatus.restored)];
+      await openRoute(tester, '/home');
+      final crown = find.byKey(const Key('home-premium-top-entry'));
+      expect(container.read(subscriptionControllerProvider).isPro, isTrue);
+      expect(crown, findsNothing);
+
+      owned = [];
+      await tester.drag(
+        find.byKey(const Key('home-normal-content')),
+        const Offset(0, 450),
+      );
+      await tester.pumpAndSettle();
+      expect(crown, findsOneWidget);
+      expect(container.read(subscriptionControllerProvider).isPro, isFalse);
+      await tester.tap(find.byKey(const Key('home-performance-tab')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('home-performance-locked')), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'empty Restore on build 244 stays unsubscribed after reload, logout and email login',
+    (tester) async {
+      server.verifiedBuild = 244;
+      owned = [purchase(PurchaseStatus.restored)];
+      final router = await openRoute(tester);
+      final banner = find.byKey(const Key('profile-upgrade-banner'));
+      expect(container.read(subscriptionControllerProvider).isPro, isTrue);
+      expect(banner, findsNothing);
+      owned = [];
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      expect(find.text('No subscription found'), findsOneWidget);
+      expect(banner, findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      router.go('/home');
+      await tester.pumpAndSettle();
+      final auth = container.read(authControllerProvider.notifier) as _Auth;
+      for (final action in <void Function()>[
+        () => container.invalidate(playPolicyProvider),
+        () => auth.use('guest', OwnerType.anonymous),
+        () => auth.use('first'),
+      ]) {
+        action();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('home-premium-top-entry')), findsOneWidget);
+        expect(container.read(subscriptionControllerProvider).isPro, isFalse);
+        expect(
+          container
+              .read(subscriptionAccessPolicyProvider)
+              .hasFreePremiumFeatures,
+          isFalse,
+        );
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     'Android Profile keeps Restore as the only subscription row for Premium users',

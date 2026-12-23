@@ -1,3 +1,4 @@
+import { changeWindow, finitePercent } from './price-changes.mjs';
 import { createHash } from 'node:crypto';
 import { cards as reviewCards, sets as reviewSets } from '@kando/website-content';
 import homeFeatured from '@kando/website-content/home-featured' with {type:'json'};
@@ -20,6 +21,8 @@ const priceColumns = `s.series_id::text AS series_id, src.source_code, src.displ
  snap.observed_on::text AS observed_on,snap.amount_micros::text AS amount_micros,snap.change_7d_percent::text AS change_7d_percent,
  snap.baseline_1d_on::text AS baseline_1d_on,snap.baseline_1d_amount_micros::text AS baseline_1d_amount_micros,
  snap.baseline_7d_on::text AS baseline_7d_on,snap.baseline_7d_amount_micros::text AS baseline_7d_amount_micros,
+ snap.baseline_30d_on::text AS baseline_30d_on,snap.baseline_30d_amount_micros::text AS baseline_30d_amount_micros,
+ snap.change_30d_percent::text AS change_30d_percent,
  pub.batch_id::text AS batch_id,pub.scope_code`;
 const priceFrom = `FROM price_series s JOIN price_source src ON src.source_id=s.source_id AND src.is_active IS TRUE
  JOIN published pub ON pub.source_id=s.source_id JOIN price_current_snapshot snap ON snap.batch_id=pub.batch_id AND snap.series_id=s.series_id`;
@@ -28,12 +31,12 @@ const activePrice = `s.is_active AND s.currency_code='USD'`;
 const catalogColumns = `c.product_id,c.game_id,c.game,c.set_id,c.set_name,c.set_code,c.number,c.name,c.rarity,c.product_type_name,c.updated_at`;
 function priceContext(p) {
  if (!p?.series_id) return null;
- return { seriesId:p.series_id, source:p.source_code, sourceLabel:p.source_label, metric:p.metric_code, currency:'USD', language:p.language_name??p.language_code, finish:p.finish_name??p.finish_code, grader:p.grader_code, gradeMin:p.grade_min_x10===null?null:Number(p.grade_min_x10)/10, gradeMax:p.grade_max_x10===null?null:Number(p.grade_max_x10)/10, condition:p.condition_name??p.condition_code, amountMicros:p.amount_micros, amount:usd(p.amount_micros), priceAsOf:p.observed_on, status:'available', catalogVersion:`published-${p.batch_id}` };
+ return { seriesId:p.series_id, source:p.source_code, sourceLabel:p.source_label, metric:p.metric_code, currency:'USD', language:p.language_name??p.language_code, finish:p.finish_name??p.finish_code, grader:p.grader_code, gradeMin:p.grade_min_x10===null?null:Number(p.grade_min_x10)/10, gradeMax:p.grade_max_x10===null?null:Number(p.grade_max_x10)/10, condition:p.condition_name??p.condition_code, amountMicros:p.amount_micros, amount:usd(p.amount_micros), priceAsOf:p.observed_on, baseline30dOn:p.baseline_30d_on??null, baseline30dAmount:usd(p.baseline_30d_amount_micros), change30dPercent:finitePercent(p.change_30d_percent), status:'available', catalogVersion:`published-${p.batch_id}` };
 }
 function setId(row) { const existing=reviewCards.find(c=>c.set_name===row.set_name&&c.set_code===row.set_code&&c.game.toLowerCase()===String(row.game).toLowerCase()); return existing?.publicSetId??'db-'+row.set_id; }
 function cardRecord(row, games) {
  const game=games.find(g=>String(g.id)===String(row.game_id));const ref=priceContext(row);
- return { publicCardId:String(row.product_id),card_ref:String(row.product_id),name:row.name??String(row.product_id),game:row.game,gameSlug:game?.slug??`game-${row.game_id}`,sourceSetId:row.set_id,publicSetId:row.set_id?setId(row):null,set_name:row.set_name??'Set not listed',set_code:row.set_code??'',card_number:row.number??'',rarity:row.rarity,finish:ref?.finish??null,language:ref?.language??null,object_type:Number(row.game_id)>=50000?'sports':'tcg',image_url:`https://image.tcgcard.fun/cards/${encodeURIComponent(row.product_id)}.jpg`,price_usd:ref?.amount??null,price_as_of:ref?.priceAsOf??null,price_change_7d_percent:row.change_7d_percent===null||row.change_7d_percent===undefined?null:Number(row.change_7d_percent),reference:ref };
+ return { publicCardId:String(row.product_id),card_ref:String(row.product_id),name:row.name??String(row.product_id),game:row.game,gameSlug:game?.slug??`game-${row.game_id}`,sourceSetId:row.set_id,publicSetId:row.set_id?setId(row):null,set_name:row.set_name??'Set not listed',set_code:row.set_code??'',card_number:row.number??'',rarity:row.rarity,finish:ref?.finish??null,language:ref?.language??null,object_type:Number(row.game_id)>=50000?'sports':'tcg',image_url:`https://image.tcgcard.fun/cards/${encodeURIComponent(row.product_id)}.jpg`,price_usd:ref?.amount??null,price_as_of:ref?.priceAsOf??null,price_change_7d_percent:finitePercent(row.change_7d_percent),reference:ref };
 }
 export function createPostgresStore(query) {
  const getGames = async () => (await query(`SELECT game_id::text AS id,name FROM games WHERE load=1 AND btrim(coalesce(name,''))<>'' ORDER BY search_sort,game_id`,[])).map(r=>({...r,slug:slugFor(r),cardCount:null}));
@@ -74,9 +77,16 @@ export function createPostgresStore(query) {
   if(simple&&ctx.counts){if(set&&set!=='all'){const resolved=await resolveSet(set);total=ctx.counts.bySet[resolved.set_id]??null;}else if(game&&game!=='all'){const g=ctx.games.find(g=>g.slug===game||g.id===game);total=ctx.counts.byGame[g.id]??null;}else total=ctx.counts.total;}
   return {items:selected,returnedCount:selected.length,total,totalKind:total===null?'not-computed':'cached-scan',countedAt:ctx.countedAt??null,page,pageSize,hasMore,hasPrevious,nextPage:hasMore?page+1:null,nextCursor:sort==='featured'&&hasMore?selected.at(-1)?.publicCardId??null:null,previousCursor:sort==='featured'&&hasPrevious?selected[0]?.publicCardId??null:null};
  }
- async function getCard(id,params,ctx) {
+ async function getCard(id,params,ctx,trackerOnly=false) {
   const rows=await query(`SELECT ${catalogColumns} FROM cards_all c WHERE c.product_id=$1 AND EXISTS (SELECT 1 FROM games g WHERE g.game_id=c.game_id AND g.load=1) LIMIT 1`,[text(id)]);if(!rows[0])return null;
-  const prices=await query(`${published} SELECT ${priceColumns} ${priceFrom} WHERE ${activePrice} AND s.card_ref=$1 ORDER BY ${preferred} LIMIT 201`,[id]);if(prices.length>200)throw new Error('Price contexts exceed bounded selection.');
+  const cardPrices=`SELECT ${priceColumns} ${priceFrom} WHERE ${activePrice} AND s.card_ref=$1`;
+  const raw="upper(btrim(s.grader_code))='RAW'";
+  const psa10="upper(btrim(s.grader_code))='PSA' AND s.grade_min_x10=100 AND s.grade_max_x10=100";
+  const selection=trackerOnly
+   ? [raw,psa10].map(filter=>`(${cardPrices} AND ${filter} ORDER BY ${preferred} LIMIT 1)`).join(' UNION ALL ')
+   : `${cardPrices} ORDER BY ${preferred} LIMIT 201`;
+  const prices=await query(`${published} ${selection}`,[id]);
+  if(prices.length>200)throw new Error('Price contexts exceed bounded selection.');
   const requested=params.get('series');if(requested&&!/^\d+$/.test(requested))throw new CatalogInputError('Invalid series selection.');
   const selected=requested?prices.find(p=>p.series_id===requested):prices.find(p=>p.grader_code.trim().toUpperCase()==='RAW');
   if(requested&&!selected)throw new CatalogInputError('This price series is not published for this card.');
@@ -94,13 +104,40 @@ export function createPostgresStore(query) {
   points.set(end,{date:end,price:ref.amount});
   return {publicCardId:id,days:30,currency:'USD',status:points.size>1?'available':'insufficient',points:[...points.values()].sort((a,b)=>a.date.localeCompare(b.date)),reference:ref,windowStart:start,windowEnd:end,condition:ref.condition,grader:ref.grader};
  }
+ async function tracker(params,ctx) {
+  const cardRef=text(params.get('card_ref')||params.get('id')||'');
+  const queryText=text(params.get('q')||'');
+  const days=number(params.get('days'),365,365);
+  const rankings=ctx.trackerSnapshot?.rankings;
+  if(!rankings)return {status:'unavailable',card:null,raw:null,psa10:null};
+  let id=cardRef;
+  if(!id&&!queryText)id=ctx.trackerSnapshot.defaultCardId;
+  let card=id?await getCard(id,new URLSearchParams(),ctx,true):null;
+  if(!card&&queryText){
+   const result=await listCards(new URLSearchParams({q:queryText,pageSize:'1'}),ctx);
+   if(result.items.length)card=await getCard(result.items[0].publicCardId,new URLSearchParams(),ctx,true);
+  }
+  if(!card)return {status:'empty',card:null,raw:null,psa10:null,rankings:{gainers:[],losers:[],highest:[]}};
+  const contexts=card.references;
+  const raw=card.reference;
+  const psa10=contexts.find(row=>String(row.grader).trim().toUpperCase()==='PSA'&&row.gradeMin===10&&row.gradeMax===10)??null;
+  const end=raw?.priceAsOf??card.price_as_of??ctx.anchorDate;
+  const start=shift(end,-(days-1));
+  const ids=[raw?.seriesId,psa10?.seriesId].filter(Boolean);
+  const history=ids.length?await query(`SELECT h.series_id::text AS series_id,h.points FROM price_history_month h JOIN price_series s ON s.series_id=h.series_id JOIN price_ingest_batch hb ON hb.batch_id=h.last_batch_id AND hb.source_id=s.source_id AND hb.status IN ('published','superseded') WHERE h.series_id IN (${ids.map((_,i)=>'$'+(i+1)).join(',')}) AND h.month_start BETWEEN date_trunc('month',$${ids.length+1}::date)::date AND date_trunc('month',$${ids.length+2}::date)::date AND EXISTS(SELECT 1 FROM current_price_pointer p JOIN price_ingest_batch b ON b.batch_id=p.batch_id AND b.scope_code=p.scope_code AND b.source_id=s.source_id AND b.status='published' WHERE p.scope_code=hb.scope_code AND p.scope_code LIKE 'current:%') ORDER BY h.month_start`,[...ids,start,end]):[];
+  const bySeries=new Map();for(const row of history){const list=typeof row.points==='string'?JSON.parse(row.points):row.points;const points=bySeries.get(row.series_id)??new Map();for(const point of list??[]){const date=point.d??point.date;const price=point.a!==undefined?usd(point.a):point.price;if(/^\d{4}-\d{2}-\d{2}$/.test(date??'')&&Number.isFinite(Number(price))&&date>=start&&date<=end)points.set(date,{date,price:Number(price)});}bySeries.set(row.series_id,points);}
+  const seriesFor=ref=>{if(!ref)return [];const points=bySeries.get(String(ref.seriesId))??new Map();if(ref.priceAsOf&&ref.amount!==null)points.set(ref.priceAsOf,{date:ref.priceAsOf,price:ref.amount});return [...points.values()].sort((a,b)=>a.date.localeCompare(b.date));};
+  const monthlyWindow=raw?changeWindow(raw.priceAsOf,raw.baseline30dOn):null;
+  const monthly=raw && raw.change30dPercent!==null && monthlyWindow && Number.parseInt(monthlyWindow,10)<=45 ? raw.change30dPercent : null;
+  return {status:'available',card,raw:raw?{...raw,change30dPercent:monthly,history:seriesFor(raw)}:null,psa10:psa10?{...psa10,history:seriesFor(psa10)}:null,days,windowStart:start,windowEnd:end,rankings};
+ }
  async function listSets(params,ctx) {
   const page=number(params.get('page'),1,500),pageSize=number(params.get('pageSize'),24,48),q=text(params.get('q')),game=text(params.get('game'));
   const g=game&&game!=='all'?ctx.games.find(g=>g.slug===game||g.id===game):null;if(game&&game!=='all'&&!g)throw new CatalogInputError('Unknown game.');
   const rows=await query(`SELECT set_id,game,name,set_code,total_cards,count(*) OVER()::text AS matched_total FROM sets s WHERE ($1='' OR lower(s.name||' '||coalesce(s.set_code,'')) LIKE $1) AND ($2='' OR lower(s.game)=lower($2)) AND EXISTS(SELECT 1 FROM games g WHERE lower(g.name)=lower(s.game) AND g.load=1) ORDER BY s.name,s.set_id LIMIT $3 OFFSET $4`,[q?'%'+q.toLowerCase().replace(/[\\%_]/g,'\\$&')+'%':'',g?.name??'',pageSize+1,(page-1)*pageSize]);
   return {...pageResult(rows.map(r=>({id:setId({...r,set_name:r.name}),sourceSetId:r.set_id,name:r.name,code:r.set_code,gameSlug:ctx.games.find(g=>g.name.toLowerCase()===r.game.toLowerCase())?.slug,language:null,catalogedCount:ctx.counts?.bySet[r.set_id]??null,sourceReportedCount:r.total_cards,complete:false})),page,pageSize),total:rows.length?Number(rows[0].matched_total):page===1?0:null,totalKind:'exact-query',hasPrevious:page>1};
  }
- const store={context,getGames,listCards,getCard,trend,listSets,pageData,directoryChunk,priceChunk,hydrateRanking,async getSet(id,params,ctx){const set=await resolveSet(id);if(!set)return null;const allowed=ctx.games.find(g=>g.name.toLowerCase()===set.game.toLowerCase());if(!allowed)return null;return {id,name:set.name,code:set.set_code,gameSlug:allowed.slug,catalogedCount:null,complete:false,...await listCards(new URLSearchParams({...Object.fromEntries(params),set:id}),ctx)};}};
+ const store={context,getGames,listCards,getCard,trend,tracker,listSets,pageData,directoryChunk,priceChunk,trackerChunk,hydrateRanking,async getSet(id,params,ctx){const set=await resolveSet(id);if(!set)return null;const allowed=ctx.games.find(g=>g.name.toLowerCase()===set.game.toLowerCase());if(!allowed)return null;return {id,name:set.name,code:set.set_code,gameSlug:allowed.slug,catalogedCount:null,complete:false,...await listCards(new URLSearchParams({...Object.fromEntries(params),set:id}),ctx)};}};
 
  async function directoryChunk(after){return query(`SELECT product_id,game_id::text AS game_id,set_id,product_type_name,has_image FROM cards_all WHERE product_id>$1 ORDER BY product_id LIMIT 5000`,[after]);}
  async function priceChunk(publication,after,ctx){
@@ -112,13 +149,97 @@ export function createPostgresStore(query) {
   ) SELECT (SELECT max(series_id)::text FROM chunk) AS cursor,(SELECT count(*)::integer FROM chunk) AS scanned,coalesce((SELECT jsonb_agg(eligible) FROM eligible),'[]'::jsonb) AS items`,[publication.batch_id,after,publication.source_id,ctx.anchorDate]);
   return {cursor:packet.cursor,scanned:packet.scanned,items:typeof packet.items==='string'?JSON.parse(packet.items):packet.items};
  }
+ // Page by the (game_id, product_id) index before evaluating any price predicates.
+ async function trackerChunk(gameId,after,needDefault){
+  return query(`${published}, chunk AS MATERIALIZED (
+   SELECT c.* FROM cards_all c WHERE c.game_id=$1 AND c.product_id>$2
+   ORDER BY c.product_id LIMIT 100
+  )
+  SELECT c.product_id AS card_ref, c.name AS card_name, ranked.*, fallback.series_id AS default_series_id,
+   fallback.has_psa10,
+   CASE WHEN fallback.series_id IS NOT NULL THEN EXISTS (
+    SELECT 1 FROM price_history_month h
+    JOIN price_ingest_batch hb ON hb.batch_id=h.last_batch_id
+    WHERE h.series_id=fallback.series_id AND hb.source_id=fallback.source_id
+    AND hb.scope_code=fallback.scope_code AND hb.status IN ('published','superseded')
+    AND h.month_start BETWEEN date_trunc('month',fallback.observed_on-364)::date AND fallback.observed_on
+    AND EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(h.points)='array' THEN h.points ELSE '[]'::jsonb END) p
+     WHERE coalesce(p->>'d',p->>'date') BETWEEN (fallback.observed_on-364)::text AND (fallback.observed_on-1)::text
+     AND coalesce(p->>'a',p->>'price') IS NOT NULL)
+   ) ELSE false END AS has_history
+  FROM chunk c LEFT JOIN LATERAL (
+   SELECT s.series_id::text AS series_id,snap.amount_micros::text AS amount_micros,
+    snap.observed_on::text AS observed_on,snap.change_30d_percent,snap.change_7d_percent,
+    snap.baseline_30d_on::text AS baseline_30d_on,snap.baseline_30d_amount_micros::text AS baseline_30d_amount_micros,
+    snap.baseline_7d_on::text AS baseline_7d_on,snap.baseline_7d_amount_micros::text AS baseline_7d_amount_micros,
+    CASE
+      WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN snap.change_30d_percent
+      WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN snap.change_7d_percent
+      ELSE NULL
+    END AS tracker_change_percent,
+    CASE
+      WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN (snap.observed_on - snap.baseline_30d_on)::text || 'd'
+      WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN (snap.observed_on - snap.baseline_7d_on)::text || 'd'
+      ELSE NULL
+    END AS tracker_change_window,
+    CASE
+      WHEN snap.baseline_30d_on IS NOT NULL AND snap.baseline_30d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_30d_on BETWEEN 1 AND 30
+       AND snap.change_30d_percent IS NOT NULL
+       AND abs(snap.change_30d_percent) <= 500 THEN '30d'
+      WHEN snap.baseline_7d_on IS NOT NULL AND snap.baseline_7d_amount_micros >= 1000000
+       AND snap.observed_on - snap.baseline_7d_on BETWEEN 1 AND 30
+       AND snap.change_7d_percent IS NOT NULL
+       AND abs(snap.change_7d_percent) <= 500 THEN '7d'
+      ELSE NULL
+    END AS tracker_baseline_kind,
+    (
+      SELECT COUNT(DISTINCT coalesce(point->>'d',point->>'date')) >= 2
+      FROM price_history_month history
+      JOIN price_ingest_batch history_batch ON history_batch.batch_id=history.last_batch_id
+       AND history_batch.source_id=s.source_id AND history_batch.scope_code=pub.scope_code
+       AND history_batch.status IN ('published','superseded')
+      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(history.points)='array' THEN history.points ELSE '[]'::jsonb END) point
+      WHERE history.series_id=s.series_id
+       AND history.month_start BETWEEN date_trunc('month',snap.observed_on-30)::date AND date_trunc('month',snap.observed_on)::date
+       AND coalesce(point->>'d',point->>'date') BETWEEN (snap.observed_on-30)::text AND (snap.observed_on-1)::text
+       AND coalesce(point->>'a',point->>'price') IS NOT NULL
+    ) AS has_board_history
+   ${priceFrom} WHERE ${activePrice} AND s.card_ref=c.product_id AND upper(btrim(s.grader_code))='RAW'
+    AND (s.condition_code='NM' OR s.condition_code IS NULL) AND snap.amount_micros>=1000000
+    AND c.product_type_name='Cards' AND c.has_image=2 AND btrim(coalesce(c.name,''))<>''
+    AND btrim(coalesce(c.number,''))<>'' ORDER BY ${preferred} LIMIT 1
+  ) ranked ON true LEFT JOIN LATERAL (
+   SELECT s.series_id,s.source_id,pub.scope_code,snap.observed_on,
+    EXISTS (SELECT 1 FROM price_series psa JOIN published psa_pub ON psa_pub.source_id=psa.source_id
+      JOIN price_current_snapshot psa_snap ON psa_snap.batch_id=psa_pub.batch_id AND psa_snap.series_id=psa.series_id
+      WHERE psa.card_ref=c.product_id AND psa.is_active AND psa.currency_code='USD'
+       AND upper(btrim(psa.grader_code))='PSA' AND psa.grade_min_x10=100 AND psa.grade_max_x10=100
+       AND psa_snap.amount_micros IS NOT NULL) AS has_psa10
+   ${priceFrom} WHERE $3 AND ${activePrice} AND s.card_ref=c.product_id AND upper(btrim(s.grader_code))='RAW'
+    AND c.product_type_name='Cards' AND c.has_image=2 AND snap.amount_micros IS NOT NULL
+   ORDER BY ${preferred} LIMIT 1
+  ) fallback ON true ORDER BY c.product_id`,[gameId,after,needDefault]);
+ }
  async function hydrateRanking(leaders,ctx){
   if(!leaders.length)return [];
   if(leaders.length>100)throw new Error('Ranking hydration exceeds its bounded selection.');
   const ids=leaders.map(c=>c.series_id);
   const rows=await query(`${published} SELECT ${catalogColumns},${priceColumns},snap.baseline_7d_on::text AS comparison_date,snap.baseline_7d_amount_micros::text AS comparison_micros ${priceFrom} JOIN cards_all c ON c.product_id=s.card_ref WHERE ${activePrice} AND s.series_id IN(${ids.map((_,i)=>'$'+(i+1)+'::bigint').join(',')})`,ids);
   const byId=new Map(rows.map(r=>[r.series_id,r]));
-  return leaders.map((leader,i)=>{const row=byId.get(leader.series_id);if(!row)throw new Error('Ranking identity changed during refresh.');return {...cardRecord(row,ctx.games),rank:i+1,baseline_7d_price:usd(row.comparison_micros),baseline_7d_on:row.comparison_date,price_change_7d_percent:row.change_7d_percent===null?null:Number(row.change_7d_percent)};});
+  return leaders.map((leader,i)=>{const row=byId.get(leader.series_id);if(!row)throw new Error('Ranking identity changed during refresh.');return {...cardRecord(row,ctx.games),rank:i+1,baseline_7d_price:usd(row.comparison_micros),baseline_7d_on:row.comparison_date};});
  }
 
  async function pageData(params,ctx){

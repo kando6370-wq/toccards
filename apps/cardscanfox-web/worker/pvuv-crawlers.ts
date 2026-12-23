@@ -8,7 +8,12 @@ export type CrawlerReportingEnv = {
   PVUV_INGEST_TOKEN?: string;
 };
 
-type CrawlerHit = { ua: string; path: string; ip?: string; status: number; ts: number };
+type CrawlerHit = { ua: string; path: string; ip?: string; status: number; asn?: number; as_org?: string; ts: number };
+
+function cfValue(request: Request, key: string): unknown {
+  const cf = request.cf;
+  return typeof cf === 'object' && cf !== null ? (cf as Record<string, unknown>)[key] : undefined;
+}
 
 export function scheduleCrawlerHit(
   request: Request,
@@ -30,12 +35,16 @@ export function scheduleCrawlerHit(
     return;
   }
   if (excludedPath.test(path) || assetExtension.test(path)) return;
+  const asn = cfValue(request, 'asn');
+  const asOrganization = cfValue(request, 'asOrganization');
 
   context.waitUntil(reportCrawlerHit(PVUV_SITE, PVUV_INGEST_TOKEN, {
     ua: userAgent,
     path: url.pathname,
     ip: request.headers.get('CF-Connecting-IP') ?? undefined,
     status,
+    asn: typeof asn === 'number' ? asn : undefined,
+    as_org: typeof asOrganization === 'string' ? asOrganization : undefined,
     ts: Date.now(),
   }));
 }

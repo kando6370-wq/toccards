@@ -61,7 +61,7 @@ test('homepage hero image, price record and detail link identify the same first 
  assert.match(html,/<a class="hero-card card-front" href="\/cards\/home-a"><img[^>]+alt="Home Charizard 009\/100"/);
  assert.match(html,/<a class="printing-card" href="\/cards\/home-a">[\s\S]*?Home Charizard[\s\S]*?Illustrative chart/);
  assert.match(html,/<a class="price-badge" href="\/cards\/home-a">[\s\S]*?7 Nov 2026[\s\S]*?\$11\.00<\/strong><\/a>/);
- assert.match(html,/href="\/card-identifier">Scan a photo online/);
+ assert.match(html,/href="\/card-identifier">Use the card identifier online/);
  assert.match(html,/href="\/games\/pokemon">Check Pokémon card prices/);
  assert.match(html,/href="\/cards">Browse the catalog/);assert.match(html,/Explore these Pokémon topics/);assert.match(html,/href="\/blog\/delta-reign-pokemon"/);assert.match(html,/href="\/blog\/mega-rayquaza-ex-card-values"/);
 });

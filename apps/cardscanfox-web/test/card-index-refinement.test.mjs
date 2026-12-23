@@ -196,6 +196,8 @@ test('new positive sets are explicit owners and the seven-card discovery artifac
  const siteLocations=[...publicSitemap().matchAll(/<loc>([^<]+)<\/loc>/g)].map(match=>match[1]);
  const baselineSiteCount=88;
  const addedGuides=[
+  '/pokemon-card-price-tracker',
+  '/blog/what-does-psa-10-mean',
   '/blog/delta-reign-etb',
   '/blog/aura-seeker-card-list',
   '/cyberpunk-tcg-card-list',
@@ -237,6 +239,10 @@ test('new positive sets are explicit owners and the seven-card discovery artifac
   '/blog/trading-card-game-questions',
   '/blog/trading-card-storage-questions',
   '/blog/trading-card-questions',
+  '/blog/delta-reign-booster-box',
+  '/blog/mlp-kayou-cards',
+  '/blog/star-trek-precons',
+  '/blog/riftbound-kda',
  ].map(path=>url(path).href);
  for(const guide of addedGuides)assert.ok(siteLocations.includes(guide),guide);
  assert.equal(siteLocations.filter(location=>!addedGuides.includes(location)).length,baselineSiteCount);

@@ -57,6 +57,7 @@ pnpm type-check
 - `src/render.mjs`：独立路由与完整 HTML。原型的 hash 路由不进入这里。
 - `public/`：本地字体、品牌、卡图快照和新版样式/交互。
 - `worker/index.ts`：预览访问控制、响应头、静态素材与新只读服务绑定。Env 由 Wrangler 生成。
+- `worker/pvuv-crawlers.ts`：按公开 HTML 请求筛选已识别爬虫并异步上报 PVUV 网络元数据。
 - `test/`：完整旧内容、链接、卡表、缺价、真实 404 及预览边界回归。
 
 ## Cloudflare 边界
@@ -70,6 +71,14 @@ pnpm type-check
 绑定 `SITE_DATA` 的服务目标是独立 `cardscanfox-site-data-preview`。只有取得目标环境授权后才创建/部署服务或设置远程 Secret。
 
 预览响应 `noindex/nofollow`、`no-store`，robots 禁止抓取，预览不发布 sitemap、不提交 IndexNow。正式站使用真实服务模式并已启用 `PUBLISH_READY`；后续发布仍须遵守原 URL、缓存、访问控制和回退验证。
+
+## PVUV 浏览统计与爬虫命中上报
+
+正式 HTML 由 `src/publication.mjs` 注入 PVUV 浏览统计脚本；生产 `wrangler.production.jsonc` 使用 `PVUV_SITE` 选择站点，采集凭据不写入仓库。Worker 侧的 `scheduleCrawlerHit` 是独立的观测路径：
+
+- 只处理配置了 `PVUV_SITE` 与 `PVUV_INGEST_TOKEN` 的公开来源 `GET`/`HEAD` 请求，并匹配代码内登记的搜索/AI 爬虫 User-Agent；`/api`、`/site-api`、`/assets`、下划线路径和非 HTML 文本资源不发送命中。
+- 上报字段包括 User-Agent、路径、HTTP 状态、时间戳，以及在请求可用时的 `CF-Connecting-IP`、ASN 和组织名。发送到 PVUV 时使用手动重定向和 3 秒超时，不等待上报完成再返回页面。
+- 缺少站点或凭据时静默关闭；上报失败只记录 `pvuv_crawler_report_failed` 告警，不改变官网响应，也不写入 App 账号、扫描记录或业务数据库。
 
 ## 内容与数据来源
 
@@ -130,7 +139,7 @@ pnpm --filter @kando/cardscanfox-web release:compare /absolute/current-release /
 
 官网页面可以通过带 `utm_*` 参数的来源链接打开。参数保留在浏览器地址中，供访问统计读取。渲染页面和查询卡牌目录时只移除 `utm_*` 参数，搜索和筛选条件继续生效。带查询参数的地址仍使用现有索引和缓存规则。
 
-正式官网 Worker 为 PVUV 站点 `gx4EamoZ` 后台上报已知爬虫的页面 GET 和 HEAD 请求。上报包含页面路径、响应状态、时间、User-Agent，以及用于核验爬虫来源的 Cloudflare 客户端 IP。上报排除查询参数、站点 API、资源目录、非页面扩展名和预览环境。PVUV 服务异常时，页面仍返回原响应。
+正式官网 Worker 为 PVUV 站点 `mYKqbZaB` 后台上报已知爬虫的页面 GET 和 HEAD 请求。上报包含页面路径、响应状态、时间、User-Agent，以及用于核验爬虫来源的 Cloudflare 客户端 IP、ASN 和网络名称。上报排除查询参数、站点 API、资源目录、非页面扩展名和预览环境。PVUV 服务异常时，页面仍返回原响应。
 
 在 PVUV 为 CardScanFox 创建用途为「服务端上报」的令牌，将其配置为正式 Worker 的 `PVUV_INGEST_TOKEN` Secret。正式配置中的 `PVUV_SITE` 已指向该站点。缺少令牌时跳过上报。
 

@@ -189,6 +189,21 @@ test('the new ETB URL joins only approved production discovery while preview and
   assert.ok(!sitemap.includes(origin + paused));
 });
 
+test('the four keyword-cycle guides render honest boundaries and join approved discovery', () => {
+  const paths = ['/blog/delta-reign-booster-box', '/blog/mlp-kayou-cards', '/blog/star-trek-precons', '/blog/riftbound-kda'];
+  const sitemap = publicSitemap();
+  for (const path of paths) {
+    assert.ok(registry.some(page => page.path === path), path);
+    const {html, tree} = render(path);
+    assert.equal(nodes(tree, node => node.tagName === 'h1').length, 1, path);
+    assert.doesNotMatch(html, /Verify .* before (publication|publishing)/i, path);
+    assert.doesNotMatch(html, /\bCard\s+AI\b/i, path);
+    assert.equal(mayIndex(new URL(path, origin)), true, path);
+    assert.ok(sitemap.includes(`<loc>${origin + path}</loc>`), path);
+    assert.match(html, /No (confirmed|verified)|has not been verified|cannot promise/i, path);
+  }
+});
+
 test('optional article covers stay local, carry alt text and preserve the legacy fallback when omitted', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cardscanfox-guide-cover-'));
   try {

@@ -26,6 +26,7 @@ import '../card_detail/card_detail_models.dart';
 import '../collection/collection_page.dart';
 import '../collection/collection_controller.dart';
 import '../collection/collection_models.dart';
+import '../subscription/google_play_controller.dart';
 import '../subscription/subscription_controller.dart';
 import '../subscription/subscription_navigation.dart';
 import '../subscription/subscription_entitlement_cache.dart';
@@ -121,7 +122,13 @@ class _HomePageState extends ConsumerState<HomePage>
           bottom: false,
           child: RefreshIndicator(
             key: const Key('home-pull-to-refresh'),
-            onRefresh: () => _trackRefresh(controller.refresh),
+            onRefresh: () => _trackRefresh(() async {
+              await Future.wait([
+                controller.refresh(),
+                if (ref.read(appCommercialPolicyProvider).isAndroid)
+                  ref.read(playPolicyProvider.notifier).refresh(verify: true),
+              ]);
+            }),
             child: SingleChildScrollView(
               key: const Key('home-normal-content'),
               physics: const AlwaysScrollableScrollPhysics(),

@@ -11,6 +11,7 @@ import { adminRoutes } from "./routes";
 const app = new Hono<{ Bindings: Env }>().route("/admin", adminRoutes);
 const playScope = "development:google_play:com.example.kando";
 const otherScope = "development:google_play:com.example.other";
+const productionPlayScope = "production:google_play:com.example.kando";
 const stamp = (day: number) => `2026-11-${String(day).padStart(2, "0")}T10:00:00.000Z`;
 const base = "/admin/billing/orders";
 const notifications = "/admin/google-play/notifications";
@@ -48,7 +49,8 @@ beforeAll(async () => {
     ('guest-install','Android','${stamp(1)}','${stamp(1)}','100101'),
     ('android-install','Android','${stamp(2)}','${stamp(2)}','android-uid'), ('different-platform','iOS','${stamp(1)}','${stamp(1)}','android-uid')`);
   for (const [scope, store, orderId, purchase] of [[playScope, "test", "trial", "first"], [playScope, "test", "paid", "current"],
-    [playScope, "live", "live", "live"], [otherScope, "test", "other-package", "other"]]) {
+    [playScope, "live", "live", "live"], [otherScope, "test", "other-package", "other"],
+    [productionPlayScope, "live", "production-order", "prod-live"]]) {
     const date = stamp(orderId === "trial" ? 2 : 4);
     const owner = scope === playScope && store === "test" ? "guest:100101" : "android-uid";
     await db.prepare(`INSERT INTO google_play_purchase (scope,token_hash,token_encrypted,chain_id,store_kind,state,expires_at,auto_renew,superseded,latest_order_id,owner_id)
@@ -92,6 +94,23 @@ it("combines Apple and Play once per order, calculates complete totals before gl
   expect(await data(`${filtered}&page=2`)).toMatchObject({ items: [{ order_id: "apple", platform: "iOS", subscription_status: "ACTIVE" }] });
   expect(await data(`${filtered}&page=3`)).toMatchObject({ items: [{ order_id: "trial", platform: "Android", order_status: "trial", charge_count: 0 }] });
   expect(await data(`${base}?environment=Production`)).toMatchObject({ total: 1, items: [{ order_id: "live", uid: "android-uid", install_time: stamp(2) }] });
+});
+
+it("reports the Play first charge when access begins inside, but not at the end of, the order period", async () => {
+  const path = `${base}?platform=Android&environment=Production`;
+  await db.exec("BEGIN");
+  try {
+    const startedAt = new Date(Date.parse(stamp(4)) + 242).toISOString();
+    await db.prepare("UPDATE google_play_purchase SET started_at=? WHERE scope=? AND token_hash='live'").bind(startedAt, playScope).run();
+    const setEnd = (end: string) => db.prepare("UPDATE google_play_order SET period_end=? WHERE scope=? AND order_id='live'")
+      .bind(end, playScope).run();
+    await setEnd(stamp(5));
+    expect(await data(path)).toMatchObject({ items: [{ order_id: "live", order_status: "initial_purchase" }] });
+    await setEnd(startedAt);
+    expect(await data(path)).toMatchObject({ items: [{ order_id: "live", order_status: "charged" }] });
+  } finally {
+    await db.exec("ROLLBACK");
+  }
 });
 
 it("keeps the guest order tied to its original Android installation after the installation UID changes", async () => {
@@ -147,9 +166,36 @@ it("uses the same scope, SKU, state and UTC boundaries for the list and XLSX", a
 });
 
 it("keeps iOS available if this environment has no Play package and exposes the scope explicitly", async () => {
-  const iosOnly = { ...env, GOOGLE_PLAY_PACKAGE_NAME: undefined };
+  const iosOnly = { ...env, GOOGLE_PLAY_PACKAGE_NAME: undefined, ANDROID_PLAY_PACKAGE_NAME: "com.example.kando" };
   expect(await data(`${base}?environment=Sandbox`, iosOnly)).toMatchObject({ total: 1, google_play_configured: false, items: [{ platform: "iOS" }] });
   expect((await get(`${base}?platform=Android`, iosOnly)).status).toBe(503);
+});
+
+it("includes stored Android orders in production reporting before Play billing is configured", async () => {
+  const production: Env = { ...env, APP_ENVIRONMENT: "production", GOOGLE_PLAY_PACKAGE_NAME: undefined,
+    ANDROID_PLAY_PACKAGE_NAME: "com.example.kando" };
+  const live = `${base}?environment=Production`;
+  expect(await data(live, production)).toMatchObject({
+    total: 1, google_play_configured: true, items: [{ order_id: "production-order", platform: "Android" }],
+    summary: { amount_usd_micros: 99_000_000, refunded_amount_usd_micros: 0 },
+  });
+  expect(await data(`${live}&platform=iOS`, production)).toMatchObject({ total: 0 });
+  expect(await data(`${base}?platform=Android&environment=Sandbox`, production)).toMatchObject({ total: 0, items: [] });
+  expect(await data(`${base}?environment=Sandbox`, production)).toMatchObject({
+    total: 1, items: [{ order_id: "apple", platform: "iOS" }],
+    summary: { amount_usd_micros: 10_000_000, refunded_amount_usd_micros: 0 },
+  });
+  expect(await data(`${base}/options?platform=Android`, production)).toEqual({
+    countries: ["US"], skus: ["android.premium / monthly"], google_play_configured: false,
+  });
+  const exported = await get(`${base}/export?platform=Android&environment=Production`, production);
+  expect(exported.status).toBe(200);
+  const workbook = strFromU8(unzipSync(new Uint8Array(await exported.arrayBuffer()))["xl/worksheets/sheet1.xml"]);
+  expect(workbook).toContain(">production-order<");
+  const details = await data("/admin/google-play/orders?store_kind=live&order_id=production-order", production);
+  expect(details).toMatchObject({ rows: [{ order_id: "production-order", kind: "charge", usd_micros: 99_000_000 }] });
+  expect(await data(`${live}&platform=Android`, { ...production, GOOGLE_PLAY_PACKAGE_NAME: "com.example.other" }))
+    .toMatchObject({ total: 0, items: [] });
 });
 
 it("finds notifications by a verified chain order across linked tokens and keeps unverified review reasons distinct", async () => {

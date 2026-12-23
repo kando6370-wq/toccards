@@ -46,7 +46,7 @@ export default function homeTemplate({ appStoreUrl, googlePlayUrl, brandDescript
           <a class="btn btn-primary" href="${appStoreUrl}" target="_blank" rel="noopener noreferrer">App Store</a>
           <a class="btn btn-outline" href="${googlePlayUrl}" target="_blank" rel="noopener noreferrer">Google Play</a>
         </div>
-        <div class="hero-lookup"><a class="text-link" href="/card-identifier">Scan a photo online ${icon('arrow')}</a><a class="text-link" href="/cards">Browse the catalog ${icon('arrow')}</a></div>
+        <div class="hero-lookup"><a class="text-link" href="/card-identifier">Use the card identifier online ${icon('arrow')}</a><a class="text-link" href="/cards">Browse the catalog ${icon('arrow')}</a></div>
       </div>
       <div class="hero-stage" role="group" aria-label="Explore featured card printings">
         <div class="hero-glow" aria-hidden="true"></div>

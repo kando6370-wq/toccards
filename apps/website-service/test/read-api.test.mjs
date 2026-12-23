@@ -31,3 +31,18 @@ test('rankings are read from a complete snapshot without opening the business da
  const r=await readonly.fetch(new Request('https://site-data.internal/site-api/v1/rankings/gainers'),env);assert.equal(r.status,200);assert.equal((await r.json()).data.items.length,1);assert.equal(opened,0);
  const missing=await readonly.fetch(new Request('https://site-data.internal/site-api/v1/rankings/gainers'),{...env,SITE_CACHE:{get:async()=>null}});assert.equal(missing.status,503);assert.equal(opened,0);
 });
+
+test('default tracker serves chart and boards from the last complete KV snapshot with zero DB calls',async()=>{
+ let opens=0;
+ const service=createWebsiteService(async()=>{opens++;throw Error('unexpected database read')});
+ const env={DEPLOYMENT_MODE:'production',CATALOG_MODE:'postgres',CATALOG_READ_BUDGET:{limit:async()=>({success:false})}};
+ const snapshot={schemaVersion:1,boards:{gainers:{items:[]},highest:{items:[]}}};
+ const request=new Request('https://site-data.internal/site-api/v1/price-tracker?days=365');
+ const fetch=()=>service.fetch(request,{...env,SITE_CACHE:{get:async()=>snapshot}});
+ assert.equal((await fetch()).status,503);
+ const rankings={gainers:[],losers:[],highest:[{publicCardId:'001',trackerChangePercent:null}]};
+ const defaultView={status:'available',card:{publicCardId:'001'},raw:{history:[{date:'2026-11-06',price:123.45}]}};
+ snapshot.tracker={rankings,defaultView,defaultCardId:'001'};
+ assert.deepEqual((await (await fetch()).json()).data,{...defaultView,rankings});
+ assert.equal(opens,0);
+});

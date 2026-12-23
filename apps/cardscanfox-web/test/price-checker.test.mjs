@@ -32,6 +32,9 @@ test('price checker answers the free value lookup intent before the legacy guide
  assert.match(page.html,/Can I check a Pokémon card value for free\?/);
  assert.match(page.html,/without downloading the app/);
  assert.match(page.html,/A reference price is not an appraisal or a guaranteed sale price/);
+ assert.match(page.html,/<h2>What does the CardScanFox price guide show\?<\/h2>/);
+ assert.match(page.html,/exact printing, source, currency and observation date/);
+ assert.match(page.html,/not an appraisal, a transaction offer or a guaranteed sale price/);
 });
 
 test('search stays on the checker and uses a bounded published query with selected filters',async()=>{

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:kando_app/features/auth/auth_controller.dart';
 import 'package:kando_app/features/auth/auth_models.dart';
@@ -20,6 +22,18 @@ import 'package:kando_app/shared/ui/load_state.dart';
 import 'card_detail_models.dart';
 import 'card_detail_repository.dart';
 import 'card_performance_controller.dart';
+
+void _logCardDetailLoadFailure(String section, Object error) {
+  final reason = switch (error) {
+    CardDataApiException(:final statusCode) =>
+      'HTTP ${statusCode ?? "unknown"}',
+    PortfolioApiException(:final statusCode) =>
+      'HTTP ${statusCode ?? "unknown"}',
+    DioException(:final type) => type.name,
+    _ => error.runtimeType.toString(),
+  };
+  debugPrint('Card detail $section load failed: $reason');
+}
 
 final cardDetailRepositoryProvider = Provider<CardDetailRepository>((ref) {
   return HttpCardDetailRepository(
@@ -1671,8 +1685,9 @@ class CardDetailController extends Notifier<CardDetailState> {
         ),
         _loadSoldListings(repository, generation),
       ]);
-    } catch (_) {
+    } catch (error) {
       if (generation == _loadGeneration) {
+        _logCardDetailLoadFailure('detail', error);
         state = CardDetailState.unavailable(cardId: cardId, currency: currency);
       }
     } finally {
@@ -1711,8 +1726,9 @@ class CardDetailController extends Notifier<CardDetailState> {
           assetStateStatus: KandoLoadStatus.content,
         );
       }
-    } catch (_) {
+    } catch (error) {
       if (generation == _loadGeneration) {
+        _logCardDetailLoadFailure('assets', error);
         state = state.copyWith(assetStateStatus: KandoLoadStatus.failure);
       }
     }
