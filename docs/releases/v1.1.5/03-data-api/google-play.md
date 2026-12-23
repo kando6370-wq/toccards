@@ -1,12 +1,14 @@
 # Android Google Play 订阅与对账
 
-安装证明使用 Play Integrity 已核实的包名、签名、构建号和时间。首次游客会话写入 PostgreSQL，邮箱注册、登录和 Google 登录从当前安装的可信会话承接证明。已有会话可在 `POST /api/v1/entitlements/google/installation` 提交绑定当前会话的新证明。旧版请求仍使用原认证格式。Linux dev 的安装证明豁免仅用于认证，计费构建身份需要真实 Play 证明。
+安装证明使用 Play Integrity 已核实的包名、签名、构建号和时间。首次游客会话写入 PostgreSQL，邮箱注册、登录和 Google 登录从当前安装的可信会话承接证明。已有会话可在 `POST /api/v1/entitlements/google/installation` 提交绑定当前会话的新证明。旧版请求仍使用原认证格式。Linux dev 只有在 `APP_ENVIRONMENT=development` 且 `ANDROID_INTEGRITY_ALLOW_DEVELOPMENT=true`、请求未携带 Integrity token 时才走开发认证分支；该分支不写入 `verified_build`。dev 侧载若再显式发送 `X-Play-Dev-Metering: 1`，最多用于测试计量额度，`sales_available`/`can_purchase` 仍要求真实 Play 证明写入的构建号达到批次最低值；非空购买清单同步始终要求安装证明。
 
 `0019_google_play_subscriptions.sql` 为业务环境和 Google package 创建独立的配置、存量资格、购买、订单、通知和审计存储。先在相应环境迁移，再发布调用这些表的服务。回退应用版本时保留表和已入账事实。`GOOGLE_PLAY_PACKAGE_NAME` 与 `APP_ENVIRONMENT` 共同确定 scope。批准存量截止时间和首个计费构建后，通过参数化的 `google_play_prepare_rollout(scope, cutoff, first_build)` 一次性快照该环境的 Android 空间。`metering_enabled` 控制新版额度，`sales_enabled` 控制新售，默认均关闭。新额度只统计预留时记录了本批次的免费扫描。新售取决于计费和新售开关、当前会话的可信构建号，以及是否已有有效购买。从可信计费构建 244 起，旧快照不再产生 `legacy_free` 豁免，已计量的游客和注册账号均取 `metered`。低版本兼容和未获可信构建的安装仍按原规则处理。Android 游客及注册账号通过 Google 验单后，有效的测试购买与正式购买使用相同的会话权益规则。订单按 Google 返回的 `test` 或 `live` 分类，正式收入归因只使用正式交易。
 
 迁移 `0024_drop_google_play_test_space.sql` 删除旧测试名单。发布时先备份并切换到已移除名单查询的 API，再执行该迁移。kd201 的自动部署先执行随包迁移，连续提供服务时分两次发布，先更新 API，再发布删表迁移。回滚到仍依赖名单的 API 时，先从备份恢复名单表及原登记记录。此前因名单受阻的订单可在原账号点 Restore，按 Google 当前返回的购买状态重新验单。
 
 服务端使用独立的 `GOOGLE_PLAY_PUBLISHER_EMAIL` 和 `GOOGLE_PLAY_PUBLISHER_PRIVATE_KEY` 请求 Publisher API。`GOOGLE_PLAY_TOKEN_HASH_KEY` 使用 32 字节随机密钥的无填充 base64url，作为稳定索引密钥保存。`GOOGLE_PLAY_ENCRYPTION_KEYS` 以逗号分隔 `keyId:base64url`，首项用于写入，旧项用于回查历史密文。轮换加密密钥时保留旧项，索引密钥变更需先迁移历史映射。应用和后台均通过服务端访问商店。
+
+以上为当前 `main` 的源码契约；运行环境的实际开关、商店目录、部署版本和远程数据必须引用带日期的交付记录，不能仅由源码推断。
 
 ## 当前 Play 购买与会话权益
 

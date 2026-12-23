@@ -13,6 +13,13 @@ v1.1.4 已于 2026-11-26 原位归档。本版本承接自本日期起的新增�
 - App 向后兼容规则继续引用 v1.1.2 的[人员阅读版](../v1.1.2/05-delivery/app-backward-compatibility-plan.md)和[AI 执行版](../v1.1.2/03-data-api/app-backward-compatibility-ai-guide.md)。
 - Flutter UI 继续遵循 [v1.0.0 UI 设计系统](../v1.0.0/00-product/ui-design-system.md)及已经生效的增量合同。
 
+## 当前源码核对（2026-12-22）
+
+- 当前 `main` 为 `ffa34921655ffa9ef29af0db6e0b875386db576c`；`apps/flutter-app/pubspec.yaml` 的源码版本为 `1.0.9+246`。该核对只描述仓库源码，不等同于商店分发版本、目标环境运行版本或真实设备验收。
+- 当前服务端代码以 `production`/`development` 为环境值，Linux 入口明确只接受 `development`；PostgreSQL migration 当前到 `0025_google_play_session_inventory.sql`。
+- Android Google Play 的可执行规则已落在 `apps/workers-api/src/google-play/access.ts`、`routes.ts` 与 Flutter `google_play_controller.dart`：`244` 是可信计费构建的历史免费豁免分界；购买还必须满足服务端计量、新售、可信构建和当前购买状态，详见 [Google Play 订阅与对账](03-data-api/google-play.md)。
+- 当前官网实现位于 `apps/cardscanfox-web`；PVUV 浏览统计和已识别爬虫网络元数据上报属于官网 Worker 的独立观测路径，不接入 App 账号或业务写接口，详见[官网说明](../../../apps/cardscanfox-web/README.md)。
+
 ## 本期方案
 
 - Android [邮箱注册与登录](../v1.0.0/00-product/modules/auth.md)遇到已注册邮箱时，密码页仅提供登录和找回密码。新邮箱继续进入验证码注册流程。
@@ -21,7 +28,7 @@ v1.1.4 已于 2026-11-26 原位归档。本版本承接自本日期起的新增�
 
 - [Android 安装反馈回归（2026-12-10）](05-delivery/android-install-regression-20261210.md)记录订阅展示、前台核验、大图扫描和收藏后的首页刷新。
 
-- [Android Google Play 订阅与上架方案](01-flows/google-play-subscription.md)（交易开放参数待产品及运营确认），含 App 与 Admin 离线交互原型、存量免费用户过渡、订单核算和 iOS 回归条件。
+- [Android Google Play 订阅与上架方案](01-flows/google-play-subscription.md)是 2026-11-26 的评审/方案稿；其中的交易开放参数不代表当前开关状态，实际代码行为、环境开关和已验证边界以[Google Play 订阅与对账](03-data-api/google-play.md)为准。
 
 - [Google Play 订阅配置内部包 1.0.8+221](05-delivery/google-play-internal-221.md)记录已发布的 Internal 版本、订阅入口及账号权限。
 
@@ -44,6 +51,7 @@ v1.1.4 已于 2026-11-26 原位归档。本版本承接自本日期起的新增�
 - 客户端、服务端与后台的本地实现、默认开关、双端回归和商业化验收见 [Google Play 订阅与对账](03-data-api/google-play.md)。
 
 - Android 搜索待收藏和扫描复核按可用宽度排列批量操作。小屏、字号、键盘和 iOS 对照用例见[小屏布局验证](05-delivery/android-compact-layout.md)。
+- [CardScanFox 官网 PVUV 与爬虫命中上报](../../../apps/cardscanfox-web/README.md)记录当前官网 Worker 的浏览统计脚本、爬虫筛选、网络元数据上报和失败边界。
 
 ## 文档路由
 

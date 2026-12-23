@@ -1,16 +1,20 @@
 # Kando Global Project
 
-Kando 是 Card AI 的 monorepo，包含 Flutter 客户端、Cloudflare Workers API、React 管理后台、营销站点及共享包。产品主线是卡牌搜索、扫描识别、收藏与估值；v1.1 在此基础上增加 Apple 订阅、Premium 权益、服务端扫描额度、Performance 和订单/通知后台。
+Kando 是 Card AI 的 monorepo，包含 Flutter 客户端、共享 Hono API（Cloudflare Workers 与 Linux/Node 入口）、React 管理后台、当前正式官网 CardScanFox、保留的旧营销与法律页源码及共享包。产品主线是卡牌搜索、扫描识别、收藏与估值；v1.1 在此基础上增加 Apple 订阅、Android Google Play 订阅、Premium 权益、服务端扫描额度、Performance 和订单/通知后台。
 
 当前产品定位基线、用户流程、交易市场数据口径及官网内容边界见 [Card AI 产品定位与内容边界](docs/releases/v1.1.2/00-product/card-ai-product-positioning.md)。
 
 当前增量文档入口为 [v1.1.5](docs/releases/v1.1.5/README.md)；[v1.1.4](docs/releases/v1.1.4/README.md) 已于 2026-11-26 原位归档，[v1.1.3](docs/releases/v1.1.3/README.md) 已于 2026-11-05 原位归档，[v1.1.2](docs/releases/v1.1.2/README.md) 已于 2026-10-26 原位归档，[v1.1.1](docs/releases/v1.1.1/README.md) 已于 2026-10-09 原位归档，v1.1.0 开发归档与 v1.0.0 冻结基线保持不变。文档版本切换只更新记录入口，原有待验项继续保留。
 
-当前 Flutter 源码版本以 [pubspec.yaml](apps/flutter-app/pubspec.yaml) 为准，2026-11-26 核对为 `1.0.8+220`。Android `1.0.8+220` 的构建与 Google Play Internal testing 记录见 [Google Play 内部测试 220](docs/releases/v1.1.4/05-delivery/android-play-release-configuration.md#google-play-内部测试-220)。以下旧检查点按其日期保留，不代表这些独立环境仍运行同一提交。
+## 当前代码快照（2026-12-22）
 
-当前 Flutter 源码版本以 [pubspec.yaml](apps/flutter-app/pubspec.yaml) 为准，2026-11-12 核对为 `1.0.7+212`。Android dev 212 的构建与双机安装记录见[平台账号与 App 交付](docs/releases/v1.1.4/03-data-api/platform-accounts.md#quick-review-的-total-value-固定到底部2026-11-12)；Google Play Internal testing 已记录的制品仍为 207，源码构建号前进不代表商店更新。近期独立环境的交付分别见 [2026-11-10 API／双 Admin 版本管理发布](docs/releases/v1.1.4/03-data-api/app-version-management.md#生产后台配套发布2026-11-10)、[Android 207 Internal testing](docs/releases/v1.1.4/05-delivery/android-play-release-configuration.md#google-play-内部测试发布2026-11-10-1333)及 [2026-11-11 正式官网重发](docs/releases/v1.1.4/05-delivery/cardscanfox-production-cutover.md#账号删除申请页正式重发2026-11-11)。以下旧检查点按其日期保留，不代表这些独立环境仍运行同一提交。
+- 当前检出的 `main` 为 `ffa34921655ffa9ef29af0db6e0b875386db576c`（`fix(android): 修正 Google Play 订阅权益、兜底展示和 Singular 首扣归因`）。这是源码快照，不代表对应 App、Worker、Pages 或官网已经发布到目标环境。
+- Flutter 源码版本以 [pubspec.yaml](apps/flutter-app/pubspec.yaml) 为准，当前为 `1.0.9+246`。Dart workspace 当前正式包含 `apps/flutter-app` 与 `dart-packages/subscription-core`；Node workspace 由根 [pnpm-workspace.yaml](pnpm-workspace.yaml) 管理。
+- API 源码的业务环境边界为 `production` 与 `development`；Linux/Node runtime 只接受 `APP_ENVIRONMENT=development`。当前 PostgreSQL migration 最高编号为 `0025_google_play_session_inventory.sql`。部署版本、商店轨道、远程数据库状态和真实设备验收不从源码快照推断，按带日期的交付文档核对。
+- Android Google Play 当前实现使用会话购买清单和服务端验单；可信计费构建 `244` 起取消历史免费快照豁免，Page/Modal 兜底包含周、年和 Lifetime，具体协议、边界和未验证项见 [Google Play 订阅与对账](docs/releases/v1.1.5/03-data-api/google-play.md)。
+- 当前正式官网代码位于 `apps/cardscanfox-web`，旧 `apps/marketing-web` 不作为正式官网发布入口；官网的只读目录、识别、索引和 PVUV 爬虫上报边界见 [CardScanFox 官网说明](apps/cardscanfox-web/README.md)。
 
-2026-11-12，`codex/fixbug-andriod@5fcd814c` 已通过双亲合并提交 `dev@87ba3b4b` 推送到 `github/dev`，包含 Android／Flutter、API、官网及 Admin 启动会话修复等来源分支增量；合并保留 dev 部署／环境实现，业务源码沿用来源分支。Admin 行为见[启动会话校验](docs/releases/v1.1.4/04-admin/admin-auth-session.md)。同日按用户要求重发 Linux dev，14:05 独立确认 release `branch-dev-87ba3b4b0929-20261112140056`、运行文件与 watcher 状态一致，见[重部署验收](docs/releases/v1.1.4/03-data-api/platform-accounts.md#linux-dev-redeploy-20261112)。GitHub CI 尚未回查，部署不代表真实管理员或双端真机业务已验收。
+历史检查点按原日期保留在对应版本文档中，不在本节当作当前运行状态。
 
 App／订阅的历史收尾检查点（2026-10-26）：生产服务端与双 Admin 已于 2026-10-23 从 `main@557166b` 配套发布，App Store 已上架 1.0.6，Weekly Trial／Monthly 已完成生产动态准入；Page／Modal 保持未启用。用户确认相关实机交易链路目前无问题，Agent 未独立重放原始交易／平台记录。历史操作与证据边界见 [v1.1.2 生产收尾记录](docs/releases/v1.1.2/05-delivery/VERIFICATION.md#prod-app-1-0-6-monthly-admission-20261026)；v1.1.3 创建时没有新的代码或环境发布。
 
