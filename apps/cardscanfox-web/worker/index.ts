@@ -57,6 +57,7 @@ export function createWebsiteHandler({publicPreview=false}={}) { return {
   const consolidated=redirectLocation(pathname,url.search);if(consolidated){headers.set('Location',consolidated);headers.set('Cache-Control','public, max-age=3600');return new Response(null,{status:301,headers});}
   if(pathname.endsWith('.html')){const canonical=pathname==='/index.html'?'/':pathname==='/blog/index.html'?'/blog/':pathname.slice(0,-5);if(legacyByPath.has(canonical)){headers.set('Location',canonical+url.search);return new Response(null,{status:308,headers});}}
   if(pathname==='/blog'){headers.set('Location','/blog/'+url.search);return new Response(null,{status:308,headers});}
+  if(/^\/(cards|sets|games|prices|app|help|data-methodology|privacy|terms)\/$/.test(pathname)){headers.set('Location',pathname.slice(0,-1)+url.search);return new Response(null,{status:308,headers});}
   if(pathname.startsWith('/assets/')||indexNowKeyPaths.has(pathname)||['/site.css','/site.js','/llms.txt','/google406556797e3e830d.html','/release-manifest.json','/route-manifest.json'].includes(pathname)){
    const response=await env.ASSETS.fetch(request);
    const publicAsset=pathname.startsWith('/assets/')||pathname==='/site.css'||pathname==='/site.js';

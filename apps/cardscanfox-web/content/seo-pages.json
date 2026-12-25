@@ -85,8 +85,8 @@
   },
   "/chrome-extension": {
     "intent": "浏览器图片识别工具",
-    "title": "TCG Card Recognizer for Chrome: Identify Card Images",
-    "description": "Identify a trading card image while browsing in Chrome. Review likely matches and open price details with the TCG Card Recognizer extension.",
+    "title": "Free TCG Card Scanner Chrome Extension | CardScanFox",
+    "description": "Right-click any Pokémon, TCG or sports card image in Chrome to identify the exact printing and check available dated prices before buying or listing.",
     "question": "How do I identify a trading card image on a webpage?"
   },
   "/blog/": {
@@ -178,7 +178,7 @@
   "/blog/dungeon-crawler-carl-trading-cards": {
     "intent": "辨别收藏卡发行与不同产品",
     "title": "Dungeon Crawler Carl Cards: Series 1 Checklist, Packs & Prices | CardScanFox",
-    "description": "Browse all 100 Dungeon Crawler Carl Series 1 card numbers. Compare Playmates collectible packs with Renegade Unstoppable, pack contents, dated prices and where to buy.",
+    "description": "Complete Dungeon Crawler Carl Series 1 trading cards checklist (all 100 numbers), chase cards & rarity notes, Borant vs Unstoppable differences, and where to buy in the US & UK.",
     "question": "Which Dungeon Crawler Carl trading cards are these, and where is the Series 1 checklist?"
   },
   "/blog/minior-pokemon-card-guide": {
@@ -249,8 +249,8 @@
   },
   "/pokemon-card-scanner": {
     "intent": "寻找特定卡种扫描与收藏工具",
-    "title": "Pokémon Card Scanner: Scan Photos & Find Cards Online | CardScanFox",
-    "description": "Use the Pokémon card scanner in your browser. Choose a photo, compare catalog matches, and check the exact printing and its available dated price.",
+    "title": "Free Pokémon Card Scanner Online: Identify Cards & Values | CardScanFox",
+    "description": "Scan Pokémon cards online or in the CardScanFox app. Match the exact set, collector number, holo finish and language before checking dated market prices.",
     "question": "Can CardScanFox identify and track the particular card type I collect?"
   },
   "/soccer-card-scanner": {
